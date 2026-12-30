@@ -17,6 +17,7 @@ from .isa import (
 )
 
 DEFAULT_MEMORY_SIZE = 0x10000
+DEFAULT_SHARED_SIZE = 0x1000
 DEFAULT_MAX_STEPS = 10_000
 
 
@@ -33,6 +34,7 @@ class TraceRecord:
     register: int | None = None
     values: tuple[int, ...] | None = None
     memory_writes: tuple[tuple[int, int], ...] = ()
+    shared_writes: tuple[tuple[int, int], ...] = ()
 
     def format_line(self) -> str:
         line = f"{self.pc:04x}  {self.text:<24}"
@@ -45,6 +47,12 @@ class TraceRecord:
                 f"mem[0x{address:04x}]={value}" for address, value in self.memory_writes
             )
             extras.append(writes)
+        if self.shared_writes:
+            writes = " ".join(
+                f"smem[0x{address:04x}]={value}"
+                for address, value in self.shared_writes
+            )
+            extras.append(writes)
         if extras:
             line += " " + " ".join(extras)
         return line.rstrip()
@@ -53,14 +61,22 @@ class TraceRecord:
 class Emulator:
     """Single-warp, deterministic reference emulator for ISA v0."""
 
-    def __init__(self, memory_size: int = DEFAULT_MEMORY_SIZE):
+    def __init__(
+        self,
+        memory_size: int = DEFAULT_MEMORY_SIZE,
+        shared_size: int = DEFAULT_SHARED_SIZE,
+    ):
         if memory_size <= 0 or memory_size % WORD_BYTES != 0:
             raise ValueError("memory_size must be a positive multiple of 4")
+        if shared_size <= 0 or shared_size % WORD_BYTES != 0:
+            raise ValueError("shared_size must be a positive multiple of 4")
         self.memory = bytearray(memory_size)
+        self.shared = bytearray(shared_size)
         self.regs = [[0] * WARP_WIDTH for _ in range(NUM_VREGS)]
         self.pc = 0
         self.halted = False
         self.steps = 0
+        self.barriers = 0
 
     def load_words(self, words: Sequence[int], address: int = 0) -> None:
         """Load a flat image of 32-bit words into memory."""
@@ -98,6 +114,17 @@ class Emulator:
                 f"(memory size 0x{len(self.memory):x})"
             )
 
+    def _check_shared_range(
+        self, address: int, byte_count: int, action: str
+    ) -> None:
+        if address < 0 or address % WORD_BYTES != 0:
+            raise EmulationError(f"misaligned shared {action} address 0x{address:x}")
+        if address + byte_count > len(self.shared):
+            raise EmulationError(
+                f"shared {action} out of range: address 0x{address:x} for "
+                f"{byte_count} bytes (shared size 0x{len(self.shared):x})"
+            )
+
     def write_words(self, address: int, values: Sequence[int]) -> None:
         """Write a sequence of 32-bit words into memory."""
         byte_count = len(values) * WORD_BYTES
@@ -118,6 +145,26 @@ class Emulator:
             for index in range(count)
         ]
 
+    def write_shared_words(self, address: int, values: Sequence[int]) -> None:
+        """Write 32-bit words into the shared scratchpad."""
+        byte_count = len(values) * WORD_BYTES
+        self._check_shared_range(address, byte_count, "write")
+        for index, value in enumerate(values):
+            if not 0 <= value <= MAX_U32:
+                raise EmulationError(f"word {index} out of 32-bit range: {value!r}")
+        for index, value in enumerate(values):
+            struct.pack_into("<I", self.shared, address + index * WORD_BYTES, value)
+
+    def read_shared_words(self, address: int, count: int) -> list[int]:
+        """Read count 32-bit words from the shared scratchpad."""
+        if count < 0:
+            raise EmulationError("word count must be non-negative")
+        self._check_shared_range(address, count * WORD_BYTES, "read")
+        return [
+            struct.unpack_from("<I", self.shared, address + index * WORD_BYTES)[0]
+            for index in range(count)
+        ]
+
     def _lane_address(self, address: int, lane: int, pc: int) -> int:
         if address % WORD_BYTES != 0:
             raise EmulationError(
@@ -127,6 +174,19 @@ class Emulator:
         if address + WORD_BYTES > len(self.memory):
             raise EmulationError(
                 f"memory access out of range at 0x{address:x} "
+                f"(lane {lane}, pc 0x{pc:04x})"
+            )
+        return address
+
+    def _lane_shared_address(self, address: int, lane: int, pc: int) -> int:
+        if address % WORD_BYTES != 0:
+            raise EmulationError(
+                f"misaligned shared access at 0x{address:x} "
+                f"(lane {lane}, pc 0x{pc:04x})"
+            )
+        if address + WORD_BYTES > len(self.shared):
+            raise EmulationError(
+                f"shared memory access out of range at 0x{address:x} "
                 f"(lane {lane}, pc 0x{pc:04x})"
             )
         return address
@@ -150,6 +210,7 @@ class Emulator:
         register: int | None = None
         values: tuple[int, ...] | None = None
         memory_writes: tuple[tuple[int, int], ...] = ()
+        shared_writes: tuple[tuple[int, int], ...] = ()
 
         if inst.opcode is Opcode.HALT:
             self.halted = True
@@ -208,6 +269,30 @@ class Emulator:
                 struct.pack_into("<I", self.memory, address, value)
                 writes.append((address, value))
             memory_writes = tuple(writes)
+        elif inst.opcode is Opcode.LDS:
+            addresses = [
+                self._lane_shared_address(address, lane, pc)
+                for lane, address in enumerate(self.regs[inst.ra])
+            ]
+            values = tuple(
+                struct.unpack_from("<I", self.shared, address)[0]
+                for address in addresses
+            )
+            self.regs[inst.rd] = list(values)
+            register = inst.rd
+        elif inst.opcode is Opcode.STS:
+            addresses = [
+                self._lane_shared_address(address, lane, pc)
+                for lane, address in enumerate(self.regs[inst.ra])
+            ]
+            shared_writes_list: list[tuple[int, int]] = []
+            for lane, address in enumerate(addresses):
+                value = self.regs[inst.rd][lane]
+                struct.pack_into("<I", self.shared, address, value)
+                shared_writes_list.append((address, value))
+            shared_writes = tuple(shared_writes_list)
+        elif inst.opcode is Opcode.BAR:
+            self.barriers += 1
         else:
             raise AssertionError(f"unhandled opcode {inst.opcode}")
 
@@ -219,6 +304,7 @@ class Emulator:
             register=register,
             values=values,
             memory_writes=memory_writes,
+            shared_writes=shared_writes,
         )
 
     def run(

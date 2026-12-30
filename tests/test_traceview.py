@@ -210,5 +210,35 @@ class CliTests(unittest.TestCase):
         self.assertIn("line 1", err.getvalue())
 
 
+class SharedTraceTests(unittest.TestCase):
+    def test_parse_and_render_shared_writes(self) -> None:
+        steps = parse_trace(
+            "0000  sts v0, v1               smem[0x0000]=7 smem[0x0004]=8\n"
+        )
+        self.assertEqual(len(steps), 1)
+        self.assertEqual(steps[0].instruction, "sts v0, v1")
+        self.assertEqual(steps[0].shared_writes, ((0, 7), (4, 8)))
+        summary = summarize(steps)
+        self.assertEqual(summary.shared_writes, 2)
+        self.assertEqual(summary.shared_min_address, 0)
+        self.assertEqual(summary.shared_max_address, 4)
+        self.assertIn(
+            "shared memory writes: 2 words in 0x0000..0x0004",
+            render_summary(steps),
+        )
+        self.assertIn("smem[0x0000]=7", render_terminal(steps))
+        page = render_html(steps)
+        self.assertIn("smem[0x0000]=7", page)
+        match = re.search(
+            r'<script type="application/json" id="trace-data">(.*?)</script>',
+            page,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(match)
+        assert match is not None
+        payload = json.loads(match.group(1))
+        self.assertEqual(payload["steps"][0]["sharedWrites"], [[0, 7], [4, 8]])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -32,6 +32,9 @@ class Opcode(IntEnum):
     ADD = 0x05
     LDG = 0x06
     STG = 0x07
+    LDS = 0x08
+    STS = 0x09
+    BAR = 0x0A
     HALT = 0xFF
 
 
