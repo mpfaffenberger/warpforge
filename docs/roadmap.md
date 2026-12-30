@@ -21,7 +21,7 @@ The roadmap is deliberately incremental: each phase should produce something run
 - [x] Add a trace viewer/visualizer.
 - [ ] Add a small kernel library: vector add, reduction, prefix sum, matrix multiply.
   - [x] Warp sum reduction kernel and host helper (`warpforge.kernels.warp_reduce_sum`).
-  - [ ] Prefix sum kernel.
+  - [x] Prefix sum kernel.
   - [ ] Matrix multiply kernel.
 - [ ] Add randomized instruction tests against a spec oracle.
 

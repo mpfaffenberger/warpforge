@@ -118,5 +118,13 @@ The simulator should expose per-warp state, stalls, active masks, and memory tra
   The kernel keeps one word per lane in shared memory and reduces in four guarded
   stages (offsets 8, 4, 2, 1 words) using `p0`–`p3`, with `bar` between stages; lane 0
   stores the sum to `OUT[0]`. The host helper chunks arbitrary-length input into
-  16-word launches and returns the sum modulo 2^32; prefix sum and matrix multiply
-  remain follow-ups.
+  16-word launches and returns the sum modulo 2^32; matrix multiply remains a
+  follow-up.
+- **Phase 1 (v0.1):** The kernel library adds an inclusive prefix sum
+  (`warpforge.kernels.warp_prefix_sum`, source in
+  `examples/runtime_prefix_sum.wfasm`). The kernel runs a four-stage
+  Hillis-Steele scan in shared memory: guarded `@p0`–`@p3` stages add the value
+  from `lane - 1`, `lane - 2`, `lane - 4`, and `lane - 8` with `bar` between
+  stages, then every lane stores its scan result to `OUT[lane]`. The host helper
+  chunks arbitrary-length input into 16-word launches and carries the running
+  sum across chunks modulo 2^32.
