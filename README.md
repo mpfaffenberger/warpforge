@@ -28,8 +28,9 @@ Warpforge is a long-lived project to design, simulate, compile for, and eventual
 Phase 0 vertical slice is in place: a tiny 16-lane ISA, a standard-library Python
 reference assembler/disassembler and emulator with execution traces, and a hand-written
 vector-add example. Phase 1 has started with a shared-memory scratchpad (`lds`/`sts`), a
-warp barrier (`bar`), predicate registers (`setp`), and per-instruction predication (`@pN`).
-Next up are branch divergence and the kernel runtime.
+warp barrier (`bar`), predicate registers (`setp`), per-instruction predication (`@pN`),
+assembler labels, and predicated branches with a structured reconvergence stack
+(`ssy`/`bra`/`sync`). Next up is the kernel runtime.
 
 ## Quickstart
 
@@ -42,11 +43,13 @@ python3 -m warpforge disassemble vector_add.wfbin | head
 python3 -m warpforge run examples/vector_add.wfasm --trace --dump 0x300:16
 python3 -m warpforge run examples/shared_add.wfasm --trace --dump 0x300:16 --dump-shared 0x0:16
 python3 -m warpforge run examples/predicated_add.wfasm --trace --dump 0x300:16
+python3 -m warpforge run examples/divergent_select.wfasm --trace --dump 0x300:16
 ```
 
 The `run` commands execute the vector-add kernels and dump `C[0..15]` at `0x300`; the
-shared-memory example also dumps the staged lane values from shared memory, and the
-predicated example only adds lanes where `B != 0`.
+shared-memory example also dumps the staged lane values from shared memory, the
+predicated example only adds lanes where `B != 0`, and the divergent example takes a
+guarded branch to an `if/else` over lanes and reconverges with `sync`.
 
 ## Repository guide
 

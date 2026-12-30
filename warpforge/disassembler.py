@@ -21,6 +21,12 @@ def format_instruction(inst: Instruction) -> str:
         )
     if op is Opcode.GUARD:
         return f"guard p{inst.rd}"
+    if op is Opcode.SSY:
+        return "ssy"
+    if op is Opcode.SYNC:
+        return "sync"
+    if op is Opcode.BRA:
+        return f"bra {inst.imm_signed:+d}"
     if op is Opcode.LID:
         return f"lid v{inst.rd}"
     if op is Opcode.MOVI:
@@ -55,6 +61,10 @@ def _canonical_word(inst: Instruction) -> int:
         )
     if op is Opcode.GUARD:
         return encode(op, rd=inst.rd)
+    if op in (Opcode.SSY, Opcode.SYNC):
+        return encode(op)
+    if op is Opcode.BRA:
+        return encode(op, imm=inst.imm)
     if op is Opcode.LID:
         return encode(op, rd=inst.rd)
     if op is Opcode.MOVI:

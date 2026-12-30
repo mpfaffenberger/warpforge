@@ -10,7 +10,7 @@ The viewer parses the trace lines described in [ISA v0](isa.md): a hex program c
 the disassembled instruction, and optional effects (`vN=[...]` for a register write,
 `mem[0xADDR]=VALUE` for a global store, `smem[0xADDR]=VALUE` for a shared store,
 `pN=0xMASK` for a predicate write from `setp`, or `active=0xMASK` for the active lane
-mask on a guarded instruction).
+mask on a guarded instruction, branch, `ssy`, or `sync`).
 Blank lines and the emulator's trailing `memory ...`
 and `halted after N steps` footer lines are ignored. Any other malformed line is
 reported with its line number.
@@ -27,7 +27,11 @@ Example lines:
 0030  setp p0, v4, v7, ne       p0=0x5555
 0034  guard p0
 0038  add v5, v2, v4            active=0x5555 v5=[11, 2, 33, 4, ...]
-003c  halt
+003c  ssy                       active=0xffff
+0040  guard p0
+0044  bra +2                    active=0x5555
+0048  sync                      active=0xaaaa
+004c  halt
 ```
 
 ## Usage
@@ -47,6 +51,7 @@ python3 -m warpforge.traceview tests/fixtures/vector_add.trace --html trace.html
 # Pipe directly from the emulator
 python3 -m warpforge run examples/vector_add.wfasm --trace | python3 -m warpforge.traceview -
 python3 -m warpforge run examples/shared_add.wfasm --trace | python3 -m warpforge.traceview -
+python3 -m warpforge run examples/divergent_select.wfasm --trace | python3 -m warpforge.traceview -
 ```
 
 The terminal table prints one row per executed instruction with its step number, PC,

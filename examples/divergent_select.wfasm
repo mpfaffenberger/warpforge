@@ -1,0 +1,33 @@
+# Divergent select: C[i] = A[i] + B[i] when A[i] < B[i], else A[i] + A[i].
+# A lives at 0x100, B at 0x200, and C at 0x300 (global byte addresses).
+# ssy/sync bracket the divergent region; @p0 bra sends lanes where A < B to
+# then_branch while the remaining lanes fall through, and sync rejoins both.
+
+        lid   v0             # v0[lane] = lane
+        shli  v0, v0, 2       # byte offset = lane * 4
+        addi  v1, v0, 0x100   # address of A[lane]
+        ldg   v2, v1          # v2 = A[lane]
+        addi  v3, v0, 0x200   # address of B[lane]
+        ldg   v4, v3          # v4 = B[lane]
+        movi  v5, 0           # default C[lane]
+        setp  p0, v2, v4, lt  # p0 = (A[lane] < B[lane])
+        ssy                   # start divergence region
+        @p0   bra then_branch # lanes with A < B take the branch
+        add   v5, v2, v2      # fall-through lanes: C = A + A
+        bra   join
+ then_branch:
+        add   v5, v2, v4      # taken lanes: C = A + B
+ join:
+        sync                  # resume deferred lanes, then merge
+        addi  v6, v0, 0x300   # address of C[lane]
+        stg   v5, v6          # C[lane] = v5[lane]
+        halt
+
+        .org 0x100
+        .word 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16
+
+        .org 0x200
+        .word 16, 2, 14, 4, 12, 6, 10, 8, 9, 10, 11, 12, 13, 14, 15, 16
+
+        .org 0x300
+        .word 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0

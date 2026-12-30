@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import struct
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .disassembler import format_instruction
 from .isa import (
@@ -84,6 +84,14 @@ class TraceRecord:
         return line.rstrip()
 
 
+@dataclass
+class _DivergenceFrame:
+    '''One ssy/sync region: pre-divergence mask and deferred paths.'''
+
+    mask: int
+    pending: list[tuple[int, int]] = field(default_factory=list)
+
+
 class Emulator:
     """Single-warp, deterministic reference emulator for ISA v0."""
 
@@ -101,7 +109,8 @@ class Emulator:
         self.regs = [[0] * WARP_WIDTH for _ in range(NUM_VREGS)]
         self.preds = [0] * NUM_PREDS
         self.active_mask = FULL_LANE_MASK
-        self._guard_pending = False
+        self._guard_mask: int | None = None
+        self.divergence_stack: list[_DivergenceFrame] = []
         self.pc = 0
         self.halted = False
         self.steps = 0
@@ -246,22 +255,28 @@ class Emulator:
         except ValueError as exc:
             raise EmulationError(f"at pc 0x{pc:04x}: {exc}") from exc
 
-        if self._guard_pending and inst.opcode in (
+        if self._guard_mask is not None and inst.opcode in (
             Opcode.GUARD,
             Opcode.BAR,
             Opcode.HALT,
+            Opcode.SSY,
+            Opcode.SYNC,
         ):
             mnemonic = {
                 Opcode.GUARD: "guard",
                 Opcode.BAR: "bar",
                 Opcode.HALT: "halt",
+                Opcode.SSY: "ssy",
+                Opcode.SYNC: "sync",
             }[inst.opcode]
             raise EmulationError(
                 f"cannot guard {mnemonic} at pc 0x{pc:04x}"
             )
 
-        guarded = self._guard_pending
-        active_mask = self.active_mask if guarded else FULL_LANE_MASK
+        guarded = self._guard_mask is not None
+        active_mask = (
+            self._guard_mask if self._guard_mask is not None else self.active_mask
+        )
         active_lanes = [
             lane for lane in range(WARP_WIDTH) if (active_mask >> lane) & 1
         ]
@@ -382,14 +397,53 @@ class Emulator:
                 raise EmulationError(
                     f"invalid predicate register p{inst.rd} at pc 0x{pc:04x}"
                 )
-            self.active_mask = self.preds[inst.rd]
-            self._guard_pending = True
+            self._guard_mask = self.active_mask & self.preds[inst.rd]
+        elif inst.opcode is Opcode.SSY:
+            self.divergence_stack.append(_DivergenceFrame(mask=self.active_mask))
+            trace_active_mask = self.active_mask
+        elif inst.opcode is Opcode.SYNC:
+            if not self.divergence_stack:
+                raise EmulationError(
+                    f"sync without matching ssy at pc 0x{pc:04x}"
+                )
+            frame = self.divergence_stack[-1]
+            if frame.pending:
+                deferred_pc, deferred_mask = frame.pending.pop()
+                self.active_mask = deferred_mask
+                next_pc = deferred_pc
+            else:
+                self.active_mask = frame.mask
+                self.divergence_stack.pop()
+            trace_active_mask = self.active_mask
+        elif inst.opcode is Opcode.BRA:
+            target = pc + WORD_BYTES + inst.imm_signed * WORD_BYTES
+            if target < 0 or target + WORD_BYTES > len(self.memory):
+                raise EmulationError(
+                    f"branch target out of range: 0x{target:x} "
+                    f"at pc 0x{pc:04x}"
+                )
+            taken_mask = active_mask
+            not_taken_mask = self.active_mask & ~taken_mask
+            if taken_mask == 0:
+                next_pc = pc + WORD_BYTES
+            elif not_taken_mask == 0:
+                self.active_mask = taken_mask
+                next_pc = target
+            else:
+                if not self.divergence_stack:
+                    raise EmulationError(
+                        f"divergent branch without ssy at pc 0x{pc:04x}"
+                    )
+                frame = self.divergence_stack[-1]
+                frame.pending.append((pc + WORD_BYTES, not_taken_mask))
+                self.active_mask = taken_mask
+                next_pc = target
+            trace_active_mask = self.active_mask
         else:
             raise AssertionError(f"unhandled opcode {inst.opcode}")
 
-        if guarded:
-            self.active_mask = FULL_LANE_MASK
-            self._guard_pending = False
+        if inst.opcode is not Opcode.GUARD:
+            self._guard_mask = None
 
         self.pc = next_pc
         self.steps += 1
