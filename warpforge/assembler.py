@@ -15,6 +15,7 @@ from .isa import (
 
 _REGISTER_RE = re.compile(r"^[vV]([0-9]+)$")
 _PREDICATE_RE = re.compile(r"^[pP]([0-9]+)$")
+_LABEL_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _GUARDABLE_MNEMONICS = {
     "lid",
     "movi",
@@ -26,6 +27,7 @@ _GUARDABLE_MNEMONICS = {
     "lds",
     "sts",
     "setp",
+    "bra",
 }
 
 
@@ -99,7 +101,12 @@ def _parse_signed_imm(token: str, line_no: int) -> int:
     return value
 
 
-def _assemble_line(tokens: list[str], line_no: int, words: list[int]) -> None:
+def _assemble_line(
+    tokens: list[str],
+    line_no: int,
+    words: list[int],
+    patches: list[tuple[int, str, int, int]],
+) -> None:
     if tokens[0].startswith("@"):
         predicate = _parse_predicate(tokens[0][1:], line_no)
         if len(tokens) < 2:
@@ -110,7 +117,7 @@ def _assemble_line(tokens: list[str], line_no: int, words: list[int]) -> None:
                 f"cannot predicate {tokens[1]!r} with {tokens[0]}", line_no
             )
         words.append(encode(Opcode.GUARD, rd=predicate))
-        _assemble_line(tokens[1:], line_no, words)
+        _assemble_line(tokens[1:], line_no, words, patches)
         return
 
     mnemonic = tokens[0].lower()
@@ -183,6 +190,23 @@ def _assemble_line(tokens: list[str], line_no: int, words: list[int]) -> None:
         words.append(
             encode(Opcode.GUARD, rd=_parse_predicate(operands[0], line_no))
         )
+        return
+
+    if mnemonic == "ssy":
+        _require_operands(mnemonic, operands, 0, line_no)
+        words.append(encode(Opcode.SSY))
+        return
+
+    if mnemonic == "sync":
+        _require_operands(mnemonic, operands, 0, line_no)
+        words.append(encode(Opcode.SYNC))
+        return
+
+    if mnemonic == "bra":
+        _require_operands(mnemonic, operands, 1, line_no)
+        branch_address = len(words) * 4
+        words.append(0)
+        patches.append((len(words) - 1, operands[0], branch_address, line_no))
         return
 
     if mnemonic == "lid":
@@ -263,10 +287,44 @@ def _assemble_line(tokens: list[str], line_no: int, words: list[int]) -> None:
 def assemble(source: str) -> list[int]:
     """Assemble Warpforge source text into 32-bit words."""
     words: list[int] = []
+    labels: dict[str, int] = {}
+    patches: list[tuple[int, str, int, int]] = []
     for line_no, raw_line in enumerate(source.splitlines(), start=1):
         line = _strip_comment(raw_line).strip()
         if not line:
             continue
         tokens = line.replace(",", " ").split()
-        _assemble_line(tokens, line_no, words)
+        if tokens[0].endswith(":"):
+            label = tokens[0][:-1]
+            if not _LABEL_RE.match(label):
+                raise AssemblyError(f"invalid label {label!r}", line_no)
+            if label in labels:
+                raise AssemblyError(f"duplicate label {label!r}", line_no)
+            labels[label] = len(words) * 4
+            tokens = tokens[1:]
+            if not tokens:
+                continue
+        _assemble_line(tokens, line_no, words, patches)
+
+    for index, operand, branch_address, line_no in patches:
+        if operand in labels:
+            delta = labels[operand] - (branch_address + 4)
+            if delta % 4 != 0:
+                raise AssemblyError(
+                    f"branch target {operand!r} is not word-aligned", line_no
+                )
+            offset = delta // 4
+        else:
+            try:
+                offset = int(operand, 0)
+            except ValueError as exc:
+                raise AssemblyError(
+                    f"undefined label {operand!r}", line_no
+                ) from exc
+        if not -2048 <= offset <= 2047:
+            raise AssemblyError(
+                "branch offset out of 12-bit signed word range: " f"{offset}",
+                line_no,
+            )
+        words[index] = encode(Opcode.BRA, imm=offset & 0xFFF)
     return words

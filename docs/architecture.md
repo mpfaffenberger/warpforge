@@ -99,6 +99,10 @@ The simulator should expose per-warp state, stalls, active masks, and memory tra
   (default 4 KiB) accessed with `lds`/`sts`; global memory stays unified with instructions.
   `bar` is a warp barrier that completes immediately in the single-warp reference emulator.
 - **Phase 1 (v0.1):** Predication uses four predicate registers (`p0`–`p3`, each a 16-bit
-  lane mask), `setp` for unsigned comparisons, and a `guard pN` prefix word that narrows
-  the active lane mask for the next lane-wise instruction. The explicit active mask is the
-  first divergence model; branches and reconvergence are deferred.
+  lane mask), `setp` for unsigned comparisons, and a `guard pN` prefix word that intersects
+  the current active mask for the next instruction. Branches use `bra` with a signed
+  12-bit PC-relative word offset; `@pN bra` / `guard pN` before `bra` sends only lanes
+  where the predicate holds to the target while the rest fall through. `ssy` pushes the
+  current active mask and `sync` resumes deferred fall-through paths one at a time before
+  restoring the pre-divergence mask, giving an explicit structured reconvergence stack
+  without a full reconvergence engine.

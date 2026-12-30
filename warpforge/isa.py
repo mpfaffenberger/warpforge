@@ -42,6 +42,9 @@ class Opcode(IntEnum):
     BAR = 0x0A
     SETP = 0x0B
     GUARD = 0x0C
+    SSY = 0x0D
+    SYNC = 0x0E
+    BRA = 0x0F
     HALT = 0xFF
 
 
