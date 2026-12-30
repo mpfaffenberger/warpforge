@@ -10,6 +10,7 @@ from .disassembler import disassemble
 from .emulator import EmulationError, Emulator
 from .isa import OBJECT_MAGIC
 from .objectfile import decode_object, encode_object
+from .randomtest import RandomTestFailure, run_random_tests
 
 
 def _load_program(path: Path) -> list[int]:
@@ -69,6 +70,17 @@ def _cmd_run(args: argparse.Namespace) -> int:
         values_text = ", ".join(str(value) for value in values)
         print(f"shared 0x{address:04x}: [{values_text}]")
     print(f"halted after {emulator.steps} steps")
+    return 0
+
+
+def _cmd_fuzz(args: argparse.Namespace) -> int:
+    if args.cases <= 0:
+        raise ValueError("--cases must be positive")
+    cases = run_random_tests(args.cases, args.seed)
+    print(
+        f"passed {len(cases)} randomized instruction cases "
+        f"(base seed {args.seed})"
+    )
     return 0
 
 
@@ -141,6 +153,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run_parser.set_defaults(func=_cmd_run)
 
+    fuzz_parser = subparsers.add_parser(
+        "fuzz",
+        help="run seeded randomized instruction tests against the spec oracle",
+    )
+    fuzz_parser.add_argument(
+        "--cases",
+        type=int,
+        default=50,
+        help="number of random programs to check (default: 50)",
+    )
+    fuzz_parser.add_argument(
+        "--seed",
+        type=int,
+        default=1,
+        help="base random seed; case N uses seed + N (default: 1)",
+    )
+    fuzz_parser.set_defaults(func=_cmd_fuzz)
+
     return parser
 
 
@@ -149,5 +179,5 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return args.func(args)
-    except (EmulationError, OSError, ValueError) as exc:
+    except (EmulationError, RandomTestFailure, OSError, ValueError) as exc:
         parser.exit(1, f"error: {exc}\n")
