@@ -14,6 +14,8 @@ from pathlib import Path
 
 MAX_U32 = 0xFFFFFFFF
 NUM_VECTOR_REGISTERS = 16
+NUM_PREDICATE_REGISTERS = 4
+MAX_LANE_MASK = 0xFFFF
 
 _TRACE_LINE_RE = re.compile(r"^(?P<pc>[0-9a-fA-F]{4,})\s+(?P<body>.+)$")
 _REGISTER_RE = re.compile(r"v(?P<register>\d+)=\[(?P<values>[^\]]*)\]")
@@ -21,6 +23,10 @@ _MEMORY_RE = re.compile(r"mem\[0x(?P<address>[0-9a-fA-F]+)\]=(?P<value>\d+)")
 _SHARED_MEMORY_RE = re.compile(
     r"smem\[0x(?P<address>[0-9a-fA-F]+)\]=(?P<value>\d+)"
 )
+_PREDICATE_RE = re.compile(
+    r"p(?P<predicate>\d+)=0x(?P<mask>[0-9a-fA-F]+)"
+)
+_ACTIVE_MASK_RE = re.compile(r"active=0x(?P<mask>[0-9a-fA-F]+)")
 _FOOTER_RE = re.compile(
     r"^(?:halted after \d+ steps|memory 0x[0-9a-fA-F]+: \[[^\]]*\])$"
 )
@@ -40,6 +46,8 @@ class TraceStep:
     values: tuple[int, ...] | None = None
     memory_writes: tuple[tuple[int, int], ...] = ()
     shared_writes: tuple[tuple[int, int], ...] = ()
+    predicate_writes: tuple[tuple[int, int], ...] = ()
+    active_mask: int | None = None
 
 
 @dataclass(frozen=True)
@@ -93,7 +101,13 @@ def parse_trace(text: str) -> list[TraceStep]:
         body = match.group("body").strip()
 
         extra_starts = []
-        for pattern in (_REGISTER_RE, _MEMORY_RE, _SHARED_MEMORY_RE):
+        for pattern in (
+            _REGISTER_RE,
+            _MEMORY_RE,
+            _SHARED_MEMORY_RE,
+            _PREDICATE_RE,
+            _ACTIVE_MASK_RE,
+        ):
             found = pattern.search(body)
             if found is not None:
                 extra_starts.append(found.start())
@@ -111,6 +125,8 @@ def parse_trace(text: str) -> list[TraceStep]:
         values: tuple[int, ...] | None = None
         memory_writes: list[tuple[int, int]] = []
         shared_writes: list[tuple[int, int]] = []
+        predicate_writes: list[tuple[int, int]] = []
+        active_mask: int | None = None
         position = 0
         while position < len(extras):
             if extras[position].isspace():
@@ -119,6 +135,8 @@ def parse_trace(text: str) -> list[TraceStep]:
             reg_match = _REGISTER_RE.match(extras, position)
             mem_match = _MEMORY_RE.match(extras, position)
             shared_match = _SHARED_MEMORY_RE.match(extras, position)
+            pred_match = _PREDICATE_RE.match(extras, position)
+            active_match = _ACTIVE_MASK_RE.match(extras, position)
             if reg_match is not None:
                 if register is not None:
                     raise TraceParseError(
@@ -143,6 +161,30 @@ def parse_trace(text: str) -> list[TraceStep]:
                 )
                 shared_writes.append((address, value))
                 position = shared_match.end()
+            elif pred_match is not None:
+                predicate = int(pred_match.group("predicate"))
+                if predicate >= NUM_PREDICATE_REGISTERS:
+                    raise TraceParseError(
+                        f"line {lineno}: predicate index out of range: p{predicate}"
+                    )
+                mask = int(pred_match.group("mask"), 16)
+                if mask > MAX_LANE_MASK:
+                    raise TraceParseError(
+                        f"line {lineno}: lane mask out of range: 0x{mask:x}"
+                    )
+                predicate_writes.append((predicate, mask))
+                position = pred_match.end()
+            elif active_match is not None:
+                if active_mask is not None:
+                    raise TraceParseError(
+                        f"line {lineno}: multiple active masks on one line"
+                    )
+                active_mask = int(active_match.group("mask"), 16)
+                if active_mask > MAX_LANE_MASK:
+                    raise TraceParseError(
+                        f"line {lineno}: lane mask out of range: 0x{active_mask:x}"
+                    )
+                position = active_match.end()
             else:
                 token = extras[position:].split(maxsplit=1)[0]
                 raise TraceParseError(
@@ -157,6 +199,8 @@ def parse_trace(text: str) -> list[TraceStep]:
                 values=values,
                 memory_writes=tuple(memory_writes),
                 shared_writes=tuple(shared_writes),
+                predicate_writes=tuple(predicate_writes),
+                active_mask=active_mask,
             )
         )
     return steps
@@ -217,6 +261,10 @@ def render_summary(steps: Sequence[TraceStep]) -> str:
 
 def _format_effects(step: TraceStep) -> str:
     parts: list[str] = []
+    for predicate, mask in step.predicate_writes:
+        parts.append(f"p{predicate}=0x{mask:04x}")
+    if step.active_mask is not None:
+        parts.append(f"active=0x{step.active_mask:04x}")
     if step.register is not None and step.values is not None:
         values = ", ".join(str(value) for value in step.values)
         parts.append(f"v{step.register}=[{values}]")
@@ -267,6 +315,10 @@ def _steps_payload(steps: Sequence[TraceStep]) -> str:
                 "values": list(step.values) if step.values is not None else None,
                 "memoryWrites": [list(write) for write in step.memory_writes],
                 "sharedWrites": [list(write) for write in step.shared_writes],
+                "predicateWrites": [
+                    list(write) for write in step.predicate_writes
+                ],
+                "activeMask": step.active_mask,
             }
             for step in steps
         ],
@@ -457,6 +509,13 @@ $rows
 
   function formatEffects(step) {
     var parts = [];
+    for (var i = 0; i < step.predicateWrites.length; i++) {
+      var mask = step.predicateWrites[i][1].toString(16).padStart(4, "0");
+      parts.push("p" + step.predicateWrites[i][0] + "=0x" + mask);
+    }
+    if (step.activeMask !== null) {
+      parts.push("active=0x" + step.activeMask.toString(16).padStart(4, "0"));
+    }
     if (step.register !== null && step.values !== null) {
       parts.push("v" + step.register + "=[" + step.values.join(", ") + "]");
     }

@@ -240,5 +240,47 @@ class SharedTraceTests(unittest.TestCase):
         self.assertEqual(payload["steps"][0]["sharedWrites"], [[0, 7], [4, 8]])
 
 
+class PredicateEffectTests(unittest.TestCase):
+    SAMPLE = (
+        "0000  setp p0, v1, v2, gt  p0=0x0f0f\n"
+        "0004  guard p0\n"
+        "0008  add v3, v1, v2  active=0x0f0f v3=[1, 2]\n"
+    )
+
+    def test_parse_predicate_and_active_mask_effects(self) -> None:
+        steps = parse_trace(self.SAMPLE)
+        self.assertEqual(len(steps), 3)
+        self.assertEqual(steps[0].predicate_writes, ((0, 0x0F0F),))
+        self.assertIsNone(steps[0].active_mask)
+        self.assertEqual(steps[1].predicate_writes, ())
+        self.assertEqual(steps[2].active_mask, 0x0F0F)
+        self.assertEqual(steps[2].values, (1, 2))
+
+        text = render_terminal(steps)
+        self.assertIn("p0=0x0f0f", text)
+        self.assertIn("active=0x0f0f", text)
+
+        page = render_html(steps)
+        match = re.search(
+            r'<script type="application/json" id="trace-data">(.*?)</script>',
+            page,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(match)
+        assert match is not None
+        payload = json.loads(match.group(1))
+        self.assertEqual(payload["steps"][0]["predicateWrites"], [[0, 0x0F0F]])
+        self.assertIsNone(payload["steps"][0]["activeMask"])
+        self.assertEqual(payload["steps"][2]["activeMask"], 0x0F0F)
+
+    def test_parse_rejects_bad_predicate_effects(self) -> None:
+        with self.assertRaisesRegex(TraceParseError, "predicate index out of range"):
+            parse_trace("0000  guard p4  p4=0x0001\n")
+        with self.assertRaisesRegex(TraceParseError, "lane mask out of range"):
+            parse_trace("0000  guard p0  p0=0x10000\n")
+        with self.assertRaisesRegex(TraceParseError, "multiple active masks"):
+            parse_trace("0000  add v0, v1, v2  active=0x0001 active=0x0002\n")
+
+
 if __name__ == "__main__":
     unittest.main()

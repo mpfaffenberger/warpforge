@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from .isa import MAX_U32, Instruction, Opcode, decode, encode
+from .isa import CONDITION_NAMES, MAX_U32, NUM_PREDS, Instruction, Opcode, decode, encode
 
 
 def format_instruction(inst: Instruction) -> str:
@@ -14,6 +14,13 @@ def format_instruction(inst: Instruction) -> str:
         return "halt"
     if op is Opcode.BAR:
         return "bar"
+    if op is Opcode.SETP:
+        return (
+            f"setp p{inst.rd}, v{inst.ra}, v{inst.rb}, "
+            f"{CONDITION_NAMES[inst.imm]}"
+        )
+    if op is Opcode.GUARD:
+        return f"guard p{inst.rd}"
     if op is Opcode.LID:
         return f"lid v{inst.rd}"
     if op is Opcode.MOVI:
@@ -42,6 +49,12 @@ def _canonical_word(inst: Instruction) -> int:
         return encode(op)
     if op is Opcode.BAR:
         return encode(op)
+    if op is Opcode.SETP:
+        return encode(
+            op, rd=inst.rd, ra=inst.ra, rb=inst.rb, imm=inst.imm
+        )
+    if op is Opcode.GUARD:
+        return encode(op, rd=inst.rd)
     if op is Opcode.LID:
         return encode(op, rd=inst.rd)
     if op is Opcode.MOVI:
@@ -66,6 +79,12 @@ def disassemble_word(word: int) -> str:
     except ValueError:
         return f".word 0x{word:08x}"
     if inst.opcode is Opcode.SHLI and inst.imm > 31:
+        return f".word 0x{word:08x}"
+    if inst.opcode is Opcode.SETP and (
+        inst.rd >= NUM_PREDS or inst.imm >= len(CONDITION_NAMES)
+    ):
+        return f".word 0x{word:08x}"
+    if inst.opcode is Opcode.GUARD and inst.rd >= NUM_PREDS:
         return f".word 0x{word:08x}"
     if _canonical_word(inst) != word:
         return f".word 0x{word:08x}"

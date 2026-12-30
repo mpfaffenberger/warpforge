@@ -8,7 +8,9 @@ aligned terminal table, a compact summary, or a self-contained interactive HTML 
 
 The viewer parses the trace lines described in [ISA v0](isa.md): a hex program counter,
 the disassembled instruction, and optional effects (`vN=[...]` for a register write,
-`mem[0xADDR]=VALUE` for a global store, or `smem[0xADDR]=VALUE` for a shared store).
+`mem[0xADDR]=VALUE` for a global store, `smem[0xADDR]=VALUE` for a shared store,
+`pN=0xMASK` for a predicate write from `setp`, or `active=0xMASK` for the active lane
+mask on a guarded instruction).
 Blank lines and the emulator's trailing `memory ...`
 and `halted after N steps` footer lines are ignored. Any other malformed line is
 reported with its line number.
@@ -22,7 +24,10 @@ Example lines:
 0020  bar
 0024  lds v6, v0               v6=[101, 202, 303, 404, 505, 606, 707, 808, 909, 1010, 1111, 1212, 1313, 1414, 1515, 1616]
 002c  stg v6, v7               mem[0x0300]=101 mem[0x0304]=202 ...
-0030  halt
+0030  setp p0, v4, v7, ne       p0=0x5555
+0034  guard p0
+0038  add v5, v2, v4            active=0x5555 v5=[11, 2, 33, 4, ...]
+003c  halt
 ```
 
 ## Usage
@@ -45,9 +50,10 @@ python3 -m warpforge run examples/shared_add.wfasm --trace | python3 -m warpforg
 ```
 
 The terminal table prints one row per executed instruction with its step number, PC,
-instruction, and destination register or memory effects, preceded by a summary of the
-step count, registers written, and memory-write range. When a trace contains shared
-stores, the summary also reports the shared-memory write count and range.
+instruction, and destination register or memory effects (plus predicate writes and active
+lane masks when present), preceded by a summary of the step count, registers written, and
+memory-write range. When a trace contains shared stores, the summary also reports the
+shared-memory write count and range.
 
 The HTML page embeds the whole trace (no external assets or network access) and lets you
 step through it with the buttons, slider, arrow keys, or trace rows. The register file
