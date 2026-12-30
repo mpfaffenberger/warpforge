@@ -15,6 +15,8 @@ The roadmap is deliberately incremental: each phase should produce something run
 
 - [x] Add shared memory and barriers.
 - [ ] Add predication and a first divergence model.
+  - [x] Predicate registers, `setp`, and per-instruction `@pN` execution masks.
+  - [ ] Predicated branches and a reconvergence stack.
 - [ ] Add a kernel runtime: buffers, launch, copy, results.
 - [x] Add a trace viewer/visualizer.
 - [ ] Add a small kernel library: vector add, reduction, prefix sum, matrix multiply.

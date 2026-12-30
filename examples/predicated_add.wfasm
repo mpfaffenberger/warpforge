@@ -1,0 +1,27 @@
+# Predicated vector add: C[i] = A[i] + B[i] where B[i] != 0, else A[i].
+# A lives at 0x100, B at 0x200, and C at 0x300 (global byte addresses).
+# v5 starts as A on every lane; the guarded add only updates lanes whose
+# predicate p0 is true (B[i] != 0), so inactive lanes keep their default.
+
+        lid   v0             # v0[lane] = lane
+        shli  v0, v0, 2       # byte offset = lane * 4
+        movi  v7, 0           # zero constant
+        addi  v1, v0, 0x100   # address of A[lane]
+        ldg   v2, v1          # v2 = A[lane]
+        addi  v3, v0, 0x200   # address of B[lane]
+        ldg   v4, v3          # v4 = B[lane]
+        add   v5, v2, v7      # default C[lane] = A[lane]
+        setp  p0, v4, v7, ne  # p0 = (B[lane] != 0)
+        @p0   add v5, v2, v4  # active lanes: C[lane] = A[lane] + B[lane]
+        addi  v6, v0, 0x300   # address of C[lane]
+        stg   v5, v6          # C[lane] = v5[lane]
+        halt
+
+        .org 0x100
+        .word 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16
+
+        .org 0x200
+        .word 10, 0, 30, 0, 50, 60, 0, 80, 90, 0, 110, 120, 130, 0, 150, 160
+
+        .org 0x300
+        .word 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0

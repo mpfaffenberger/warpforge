@@ -10,6 +10,11 @@ from enum import IntEnum
 
 WARP_WIDTH = 16
 NUM_VREGS = 16
+NUM_PREDS = 4
+FULL_LANE_MASK = (1 << WARP_WIDTH) - 1
+
+CONDITION_NAMES = ("eq", "ne", "lt", "le", "gt", "ge")
+CONDITION_CODES = {name: code for code, name in enumerate(CONDITION_NAMES)}
 
 WORD_BYTES = 4
 MAX_U32 = 0xFFFFFFFF
@@ -35,6 +40,8 @@ class Opcode(IntEnum):
     LDS = 0x08
     STS = 0x09
     BAR = 0x0A
+    SETP = 0x0B
+    GUARD = 0x0C
     HALT = 0xFF
 
 

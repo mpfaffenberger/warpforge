@@ -98,3 +98,7 @@ The simulator should expose per-warp state, stalls, active masks, and memory tra
 - **Phase 1 (v0.1):** Shared memory is a separate per-CTA byte-addressed scratchpad
   (default 4 KiB) accessed with `lds`/`sts`; global memory stays unified with instructions.
   `bar` is a warp barrier that completes immediately in the single-warp reference emulator.
+- **Phase 1 (v0.1):** Predication uses four predicate registers (`p0`–`p3`, each a 16-bit
+  lane mask), `setp` for unsigned comparisons, and a `guard pN` prefix word that narrows
+  the active lane mask for the next lane-wise instruction. The explicit active mask is the
+  first divergence model; branches and reconvergence are deferred.

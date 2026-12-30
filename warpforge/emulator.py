@@ -8,7 +8,10 @@ from dataclasses import dataclass
 
 from .disassembler import format_instruction
 from .isa import (
+    CONDITION_NAMES,
+    FULL_LANE_MASK,
     MAX_U32,
+    NUM_PREDS,
     NUM_VREGS,
     WARP_WIDTH,
     WORD_BYTES,
@@ -25,6 +28,23 @@ class EmulationError(RuntimeError):
     """Raised when a kernel traps or cannot continue."""
 
 
+def _evaluate_condition(condition: int, left: int, right: int) -> bool:
+    """Evaluate an unsigned setp condition code (see docs/isa.md)."""
+    if condition == 0:
+        return left == right
+    if condition == 1:
+        return left != right
+    if condition == 2:
+        return left < right
+    if condition == 3:
+        return left <= right
+    if condition == 4:
+        return left > right
+    if condition == 5:
+        return left >= right
+    raise AssertionError(f"invalid condition code {condition}")
+
+
 @dataclass(frozen=True)
 class TraceRecord:
     """One executed instruction and its visible effects."""
@@ -35,10 +55,16 @@ class TraceRecord:
     values: tuple[int, ...] | None = None
     memory_writes: tuple[tuple[int, int], ...] = ()
     shared_writes: tuple[tuple[int, int], ...] = ()
+    predicate_writes: tuple[tuple[int, int], ...] = ()
+    active_mask: int | None = None
 
     def format_line(self) -> str:
         line = f"{self.pc:04x}  {self.text:<24}"
         extras: list[str] = []
+        for predicate, mask in self.predicate_writes:
+            extras.append(f"p{predicate}=0x{mask:04x}")
+        if self.active_mask is not None:
+            extras.append(f"active=0x{self.active_mask:04x}")
         if self.register is not None and self.values is not None:
             lanes = ", ".join(str(value) for value in self.values)
             extras.append(f"v{self.register}=[{lanes}]")
@@ -73,6 +99,9 @@ class Emulator:
         self.memory = bytearray(memory_size)
         self.shared = bytearray(shared_size)
         self.regs = [[0] * WARP_WIDTH for _ in range(NUM_VREGS)]
+        self.preds = [0] * NUM_PREDS
+        self.active_mask = FULL_LANE_MASK
+        self._guard_pending = False
         self.pc = 0
         self.halted = False
         self.steps = 0
@@ -191,6 +220,17 @@ class Emulator:
             )
         return address
 
+    def _write_lanes(
+        self, register: int, computed: Sequence[int], active_mask: int
+    ) -> tuple[int, ...]:
+        old = self.regs[register]
+        merged = tuple(
+            value if (active_mask >> lane) & 1 else old[lane]
+            for lane, value in enumerate(computed)
+        )
+        self.regs[register] = list(merged)
+        return merged
+
     def step(self) -> TraceRecord:
         """Execute one instruction and return its trace record."""
         if self.halted:
@@ -206,95 +246,150 @@ class Emulator:
         except ValueError as exc:
             raise EmulationError(f"at pc 0x{pc:04x}: {exc}") from exc
 
+        if self._guard_pending and inst.opcode in (
+            Opcode.GUARD,
+            Opcode.BAR,
+            Opcode.HALT,
+        ):
+            mnemonic = {
+                Opcode.GUARD: "guard",
+                Opcode.BAR: "bar",
+                Opcode.HALT: "halt",
+            }[inst.opcode]
+            raise EmulationError(
+                f"cannot guard {mnemonic} at pc 0x{pc:04x}"
+            )
+
+        guarded = self._guard_pending
+        active_mask = self.active_mask if guarded else FULL_LANE_MASK
+        active_lanes = [
+            lane for lane in range(WARP_WIDTH) if (active_mask >> lane) & 1
+        ]
+        trace_active_mask = active_mask if guarded else None
+
         next_pc = pc + WORD_BYTES
         register: int | None = None
         values: tuple[int, ...] | None = None
         memory_writes: tuple[tuple[int, int], ...] = ()
         shared_writes: tuple[tuple[int, int], ...] = ()
+        predicate_writes: tuple[tuple[int, int], ...] = ()
 
         if inst.opcode is Opcode.HALT:
             self.halted = True
             next_pc = pc
         elif inst.opcode is Opcode.LID:
-            values = tuple(range(WARP_WIDTH))
-            self.regs[inst.rd] = list(values)
+            values = self._write_lanes(
+                inst.rd, tuple(range(WARP_WIDTH)), active_mask
+            )
             register = inst.rd
         elif inst.opcode is Opcode.MOVI:
             value = inst.imm_signed & MAX_U32
-            values = (value,) * WARP_WIDTH
-            self.regs[inst.rd] = list(values)
+            values = self._write_lanes(
+                inst.rd, (value,) * WARP_WIDTH, active_mask
+            )
             register = inst.rd
         elif inst.opcode is Opcode.ADDI:
             immediate = inst.imm_signed
-            values = tuple(
+            computed = tuple(
                 (value + immediate) & MAX_U32 for value in self.regs[inst.ra]
             )
-            self.regs[inst.rd] = list(values)
+            values = self._write_lanes(inst.rd, computed, active_mask)
             register = inst.rd
         elif inst.opcode is Opcode.SHLI:
             shift = inst.imm
             if shift > 31:
                 raise EmulationError(f"invalid shift amount {shift} at pc 0x{pc:04x}")
-            values = tuple((value << shift) & MAX_U32 for value in self.regs[inst.ra])
-            self.regs[inst.rd] = list(values)
+            computed = tuple(
+                (value << shift) & MAX_U32 for value in self.regs[inst.ra]
+            )
+            values = self._write_lanes(inst.rd, computed, active_mask)
             register = inst.rd
         elif inst.opcode is Opcode.ADD:
-            values = tuple(
+            computed = tuple(
                 (left + right) & MAX_U32
                 for left, right in zip(
                     self.regs[inst.ra], self.regs[inst.rb], strict=True
                 )
             )
-            self.regs[inst.rd] = list(values)
+            values = self._write_lanes(inst.rd, computed, active_mask)
             register = inst.rd
         elif inst.opcode is Opcode.LDG:
-            addresses = [
-                self._lane_address(address, lane, pc)
-                for lane, address in enumerate(self.regs[inst.ra])
-            ]
-            values = tuple(
-                struct.unpack_from("<I", self.memory, address)[0]
-                for address in addresses
-            )
-            self.regs[inst.rd] = list(values)
+            merged = list(self.regs[inst.rd])
+            for lane in active_lanes:
+                address = self._lane_address(self.regs[inst.ra][lane], lane, pc)
+                merged[lane] = struct.unpack_from("<I", self.memory, address)[0]
+            self.regs[inst.rd] = merged
+            values = tuple(merged)
             register = inst.rd
         elif inst.opcode is Opcode.STG:
             addresses = [
-                self._lane_address(address, lane, pc)
-                for lane, address in enumerate(self.regs[inst.ra])
+                (lane, self._lane_address(self.regs[inst.ra][lane], lane, pc))
+                for lane in active_lanes
             ]
             writes: list[tuple[int, int]] = []
-            for lane, address in enumerate(addresses):
+            for lane, address in addresses:
                 value = self.regs[inst.rd][lane]
                 struct.pack_into("<I", self.memory, address, value)
                 writes.append((address, value))
             memory_writes = tuple(writes)
         elif inst.opcode is Opcode.LDS:
-            addresses = [
-                self._lane_shared_address(address, lane, pc)
-                for lane, address in enumerate(self.regs[inst.ra])
-            ]
-            values = tuple(
-                struct.unpack_from("<I", self.shared, address)[0]
-                for address in addresses
-            )
-            self.regs[inst.rd] = list(values)
+            merged = list(self.regs[inst.rd])
+            for lane in active_lanes:
+                address = self._lane_shared_address(
+                    self.regs[inst.ra][lane], lane, pc
+                )
+                merged[lane] = struct.unpack_from("<I", self.shared, address)[0]
+            self.regs[inst.rd] = merged
+            values = tuple(merged)
             register = inst.rd
         elif inst.opcode is Opcode.STS:
             addresses = [
-                self._lane_shared_address(address, lane, pc)
-                for lane, address in enumerate(self.regs[inst.ra])
+                (
+                    lane,
+                    self._lane_shared_address(self.regs[inst.ra][lane], lane, pc),
+                )
+                for lane in active_lanes
             ]
             shared_writes_list: list[tuple[int, int]] = []
-            for lane, address in enumerate(addresses):
+            for lane, address in addresses:
                 value = self.regs[inst.rd][lane]
                 struct.pack_into("<I", self.shared, address, value)
                 shared_writes_list.append((address, value))
             shared_writes = tuple(shared_writes_list)
         elif inst.opcode is Opcode.BAR:
             self.barriers += 1
+        elif inst.opcode is Opcode.SETP:
+            if inst.rd >= NUM_PREDS:
+                raise EmulationError(
+                    f"invalid predicate register p{inst.rd} at pc 0x{pc:04x}"
+                )
+            if inst.imm >= len(CONDITION_NAMES):
+                raise EmulationError(
+                    f"invalid condition code {inst.imm} at pc 0x{pc:04x}"
+                )
+            computed_mask = 0
+            for lane in range(WARP_WIDTH):
+                if _evaluate_condition(
+                    inst.imm, self.regs[inst.ra][lane], self.regs[inst.rb][lane]
+                ):
+                    computed_mask |= 1 << lane
+            old_mask = self.preds[inst.rd]
+            new_mask = (old_mask & ~active_mask) | (computed_mask & active_mask)
+            self.preds[inst.rd] = new_mask
+            predicate_writes = ((inst.rd, new_mask),)
+        elif inst.opcode is Opcode.GUARD:
+            if inst.rd >= NUM_PREDS:
+                raise EmulationError(
+                    f"invalid predicate register p{inst.rd} at pc 0x{pc:04x}"
+                )
+            self.active_mask = self.preds[inst.rd]
+            self._guard_pending = True
         else:
             raise AssertionError(f"unhandled opcode {inst.opcode}")
+
+        if guarded:
+            self.active_mask = FULL_LANE_MASK
+            self._guard_pending = False
 
         self.pc = next_pc
         self.steps += 1
@@ -305,6 +400,8 @@ class Emulator:
             values=values,
             memory_writes=memory_writes,
             shared_writes=shared_writes,
+            predicate_writes=predicate_writes,
+            active_mask=trace_active_mask,
         )
 
     def run(

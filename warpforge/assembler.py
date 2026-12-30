@@ -4,9 +4,29 @@ from __future__ import annotations
 
 import re
 
-from .isa import MAX_U32, NUM_VREGS, Opcode, encode
+from .isa import (
+    CONDITION_CODES,
+    MAX_U32,
+    NUM_PREDS,
+    NUM_VREGS,
+    Opcode,
+    encode,
+)
 
 _REGISTER_RE = re.compile(r"^[vV]([0-9]+)$")
+_PREDICATE_RE = re.compile(r"^[pP]([0-9]+)$")
+_GUARDABLE_MNEMONICS = {
+    "lid",
+    "movi",
+    "addi",
+    "shli",
+    "add",
+    "ldg",
+    "stg",
+    "lds",
+    "sts",
+    "setp",
+}
 
 
 class AssemblyError(ValueError):
@@ -48,6 +68,21 @@ def _parse_register(token: str, line_no: int) -> int:
     return number
 
 
+def _parse_predicate(token: str, line_no: int) -> int:
+    match = _PREDICATE_RE.match(token.strip())
+    if not match:
+        raise AssemblyError(
+            f"invalid predicate {token!r} (expected p0..p{NUM_PREDS - 1})", line_no
+        )
+    number = int(match.group(1), 10)
+    if not 0 <= number < NUM_PREDS:
+        raise AssemblyError(
+            f"predicate out of range: {token!r} (expected p0..p{NUM_PREDS - 1})",
+            line_no,
+        )
+    return number
+
+
 def _require_operands(
     mnemonic: str, operands: list[str], expected: int, line_no: int
 ) -> None:
@@ -65,6 +100,19 @@ def _parse_signed_imm(token: str, line_no: int) -> int:
 
 
 def _assemble_line(tokens: list[str], line_no: int, words: list[int]) -> None:
+    if tokens[0].startswith("@"):
+        predicate = _parse_predicate(tokens[0][1:], line_no)
+        if len(tokens) < 2:
+            raise AssemblyError(f"{tokens[0]} expects an instruction", line_no)
+        target = tokens[1].lower()
+        if target not in _GUARDABLE_MNEMONICS:
+            raise AssemblyError(
+                f"cannot predicate {tokens[1]!r} with {tokens[0]}", line_no
+            )
+        words.append(encode(Opcode.GUARD, rd=predicate))
+        _assemble_line(tokens[1:], line_no, words)
+        return
+
     mnemonic = tokens[0].lower()
     operands = tokens[1:]
 
@@ -107,6 +155,34 @@ def _assemble_line(tokens: list[str], line_no: int, words: list[int]) -> None:
     if mnemonic == "bar":
         _require_operands(mnemonic, operands, 0, line_no)
         words.append(encode(Opcode.BAR))
+        return
+
+    if mnemonic == "setp":
+        _require_operands(mnemonic, operands, 4, line_no)
+        predicate = _parse_predicate(operands[0], line_no)
+        condition_name = operands[3].lower()
+        if condition_name not in CONDITION_CODES:
+            raise AssemblyError(
+                f"unknown condition {operands[3]!r} "
+                f"(expected one of {', '.join(CONDITION_CODES)})",
+                line_no,
+            )
+        words.append(
+            encode(
+                Opcode.SETP,
+                rd=predicate,
+                ra=_parse_register(operands[1], line_no),
+                rb=_parse_register(operands[2], line_no),
+                imm=CONDITION_CODES[condition_name],
+            )
+        )
+        return
+
+    if mnemonic == "guard":
+        _require_operands(mnemonic, operands, 1, line_no)
+        words.append(
+            encode(Opcode.GUARD, rd=_parse_predicate(operands[0], line_no))
+        )
         return
 
     if mnemonic == "lid":
