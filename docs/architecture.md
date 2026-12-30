@@ -138,3 +138,9 @@ The simulator should expose per-warp state, stalls, active masks, and memory tra
   uniform guarded backward branch (`@p0 bra`) that never diverges. The host
   helper validates 4x4 shapes and returns a 4x4 list modulo 2^32; larger tiles
   remain a follow-up once multi-warp launches and scalar registers exist.
+- **Phase 1 (v0.1):** Randomized instruction testing uses an independent stdlib spec
+  oracle (`warpforge.oracle`) for straight-line vector ALU/move instructions and
+  predication (`setp` and one-instruction `@pN` guards). A seeded generator
+  (`warpforge.randomtest`) renders assembly, runs the emulator, compares final
+  registers and predicates, and reports the case seed; `python3 -m warpforge fuzz`
+  runs it. Randomized memory and control-flow/divergence programs remain follow-ups.

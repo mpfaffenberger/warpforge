@@ -24,6 +24,7 @@ The roadmap is deliberately incremental: each phase should produce something run
   - [x] Prefix sum kernel.
   - [x] Matrix multiply kernel.
 - [ ] Add randomized instruction tests against a spec oracle.
+  - [x] Seeded random ALU and predication tests (`warpforge.oracle`, `python3 -m warpforge fuzz`).
 
 ## Phase 2 — Better simulation
 

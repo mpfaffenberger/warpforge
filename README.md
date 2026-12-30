@@ -34,8 +34,10 @@ assembler labels, predicated branches with a structured reconvergence stack
 copies, launches, and results, and the ISA now includes an integer multiply (`mul`).
 The kernel library has a warp sum reduction (`warpforge.kernels.warp_reduce_sum`),
 an inclusive warp prefix sum (`warpforge.kernels.warp_prefix_sum`), and a 4x4
-matrix multiply (`warpforge.kernels.warp_matmul4`); next up are randomized
-instruction tests.
+matrix multiply (`warpforge.kernels.warp_matmul4`). Randomized ALU and
+predication instruction tests against an independent spec oracle are in place
+(`python3 -m warpforge fuzz`), with randomized memory and control-flow programs
+still to come.
 
 ## Quickstart
 
@@ -49,12 +51,14 @@ python3 -m warpforge run examples/vector_add.wfasm --trace --dump 0x300:16
 python3 -m warpforge run examples/shared_add.wfasm --trace --dump 0x300:16 --dump-shared 0x0:16
 python3 -m warpforge run examples/predicated_add.wfasm --trace --dump 0x300:16
 python3 -m warpforge run examples/divergent_select.wfasm --trace --dump 0x300:16
+python3 -m warpforge fuzz --cases 50 --seed 1
 ```
 
 The `run` commands execute the vector-add kernels and dump `C[0..15]` at `0x300`; the
 shared-memory example also dumps the staged lane values from shared memory, the
 predicated example only adds lanes where `B != 0`, and the divergent example takes a
-guarded branch to an `if/else` over lanes and reconverges with `sync`.
+guarded branch to an `if/else` over lanes and reconverges with `sync`. The `fuzz`
+command checks seeded random ALU/predication programs against the spec oracle.
 
 ## Repository guide
 
@@ -62,6 +66,7 @@ guarded branch to an `if/else` over lanes and reconverges with `sync`.
 - [ISA v0](docs/isa.md) — instruction encoding, assembly syntax, object format, and emulator behavior.
 - [Kernel runtime](docs/runtime.md) — buffers, launches, host/device copies, and results.
 - [Kernel library](docs/kernels.md) — reusable kernels and host helpers: warp sum reduction, prefix sum, and 4x4 matrix multiply.
+- [Randomized testing](docs/random_testing.md) — seeded random instruction programs checked against a spec oracle.
 - [Roadmap](docs/roadmap.md) — phases, milestones, and first tasks.
 - [`warpforge/`](warpforge/) — reference assembler, disassembler, emulator, and CLI.
 - [`examples/`](examples/) — hand-written kernels.
@@ -115,6 +120,15 @@ print(warp_matmul4(a, identity) == a)       # True
 ```
 
 See [docs/kernels.md](docs/kernels.md).
+
+## Randomized instruction tests
+
+`python3 -m warpforge fuzz --cases 50 --seed 1` generates seeded straight-line
+programs from the vector ALU/move and predication instructions, runs them in the
+emulator, and compares the final registers and predicates with an independent spec
+oracle in `warpforge.oracle`. A mismatch reports the seed and source to reproduce.
+
+See [docs/random_testing.md](docs/random_testing.md).
 
 ## Trace viewer
 
