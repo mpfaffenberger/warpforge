@@ -1,0 +1,186 @@
+"""Assembler for Warpforge assembly text."""
+
+from __future__ import annotations
+
+import re
+
+from .isa import MAX_U32, NUM_VREGS, Opcode, encode
+
+_REGISTER_RE = re.compile(r"^[vV]([0-9]+)$")
+
+
+class AssemblyError(ValueError):
+    """Raised when assembly source is invalid."""
+
+    def __init__(self, message: str, line_no: int | None = None):
+        self.line_no = line_no
+        super().__init__(f"line {line_no}: {message}" if line_no else message)
+
+
+def _strip_comment(line: str) -> str:
+    cut = len(line)
+    for marker in ("#", ";"):
+        index = line.find(marker)
+        if index != -1:
+            cut = min(cut, index)
+    return line[:cut]
+
+
+def _parse_int(token: str, line_no: int) -> int:
+    try:
+        return int(token, 0)
+    except ValueError as exc:
+        raise AssemblyError(f"invalid integer {token!r}", line_no) from exc
+
+
+def _parse_register(token: str, line_no: int) -> int:
+    match = _REGISTER_RE.match(token.strip())
+    if not match:
+        raise AssemblyError(
+            f"invalid register {token!r} (expected v0..v{NUM_VREGS - 1})", line_no
+        )
+    number = int(match.group(1), 10)
+    if not 0 <= number < NUM_VREGS:
+        raise AssemblyError(
+            f"register out of range: {token!r} (expected v0..v{NUM_VREGS - 1})",
+            line_no,
+        )
+    return number
+
+
+def _require_operands(
+    mnemonic: str, operands: list[str], expected: int, line_no: int
+) -> None:
+    if len(operands) != expected:
+        raise AssemblyError(
+            f"{mnemonic} expects {expected} operand(s), got {len(operands)}", line_no
+        )
+
+
+def _parse_signed_imm(token: str, line_no: int) -> int:
+    value = _parse_int(token, line_no)
+    if not -2048 <= value <= 2047:
+        raise AssemblyError(f"immediate out of 12-bit signed range: {value}", line_no)
+    return value
+
+
+def _assemble_line(tokens: list[str], line_no: int, words: list[int]) -> None:
+    mnemonic = tokens[0].lower()
+    operands = tokens[1:]
+
+    if mnemonic == ".org":
+        _require_operands(mnemonic, operands, 1, line_no)
+        address = _parse_int(operands[0], line_no)
+        if address < 0 or address % 4 != 0:
+            raise AssemblyError(
+                ".org address must be a non-negative multiple of 4, "
+                f"got {operands[0]!r}",
+                line_no,
+            )
+        target_words = address // 4
+        if target_words < len(words):
+            raise AssemblyError(
+                f".org address 0x{address:x} moves backwards "
+                f"(current address 0x{len(words) * 4:x})",
+                line_no,
+            )
+        words.extend([0] * (target_words - len(words)))
+        return
+
+    if mnemonic == ".word":
+        if not operands:
+            raise AssemblyError(".word expects at least one value", line_no)
+        for token in operands:
+            value = _parse_int(token, line_no)
+            if not 0 <= value <= MAX_U32:
+                raise AssemblyError(
+                    f".word value out of 32-bit range: {value}", line_no
+                )
+            words.append(value)
+        return
+
+    if mnemonic == "halt":
+        _require_operands(mnemonic, operands, 0, line_no)
+        words.append(encode(Opcode.HALT))
+        return
+
+    if mnemonic == "lid":
+        _require_operands(mnemonic, operands, 1, line_no)
+        words.append(encode(Opcode.LID, rd=_parse_register(operands[0], line_no)))
+        return
+
+    if mnemonic == "movi":
+        _require_operands(mnemonic, operands, 2, line_no)
+        words.append(
+            encode(
+                Opcode.MOVI,
+                rd=_parse_register(operands[0], line_no),
+                imm=_parse_signed_imm(operands[1], line_no),
+            )
+        )
+        return
+
+    if mnemonic == "addi":
+        _require_operands(mnemonic, operands, 3, line_no)
+        words.append(
+            encode(
+                Opcode.ADDI,
+                rd=_parse_register(operands[0], line_no),
+                ra=_parse_register(operands[1], line_no),
+                imm=_parse_signed_imm(operands[2], line_no),
+            )
+        )
+        return
+
+    if mnemonic == "shli":
+        _require_operands(mnemonic, operands, 3, line_no)
+        shift = _parse_int(operands[2], line_no)
+        if not 0 <= shift <= 31:
+            raise AssemblyError(f"shift amount must be 0..31, got {shift}", line_no)
+        words.append(
+            encode(
+                Opcode.SHLI,
+                rd=_parse_register(operands[0], line_no),
+                ra=_parse_register(operands[1], line_no),
+                imm=shift,
+            )
+        )
+        return
+
+    if mnemonic == "add":
+        _require_operands(mnemonic, operands, 3, line_no)
+        words.append(
+            encode(
+                Opcode.ADD,
+                rd=_parse_register(operands[0], line_no),
+                ra=_parse_register(operands[1], line_no),
+                rb=_parse_register(operands[2], line_no),
+            )
+        )
+        return
+
+    if mnemonic in ("ldg", "stg"):
+        _require_operands(mnemonic, operands, 2, line_no)
+        opcode = Opcode.LDG if mnemonic == "ldg" else Opcode.STG
+        words.append(
+            encode(
+                opcode,
+                rd=_parse_register(operands[0], line_no),
+                ra=_parse_register(operands[1], line_no),
+            )
+        )
+        return
+
+    raise AssemblyError(f"unknown mnemonic {tokens[0]!r}", line_no)
+
+
+def assemble(source: str) -> list[int]:
+    """Assemble Warpforge source text into 32-bit words."""
+    words: list[int] = []
+    for line_no, raw_line in enumerate(source.splitlines(), start=1):
+        line = _strip_comment(raw_line).strip()
+        if not line:
+            continue
+        tokens = line.replace(",", " ").split()
+        _assemble_line(tokens, line_no, words)
+    return words

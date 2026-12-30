@@ -4,12 +4,12 @@ The roadmap is deliberately incremental: each phase should produce something run
 
 ## Phase 0 — Foundations
 
-- [ ] Choose the initial warp width and register model.
-- [ ] Write `docs/isa.md` with instruction encodings and semantics.
-- [ ] Define assembly syntax and a binary object format.
-- [ ] Build a reference emulator with execution traces.
-- [ ] Build an assembler and disassembler.
-- [ ] Run a hand-written vector-add kernel and inspect the trace.
+- [x] Choose the initial warp width and register model.
+- [x] Write `docs/isa.md` with instruction encodings and semantics.
+- [x] Define assembly syntax and a binary object format.
+- [x] Build a reference emulator with execution traces.
+- [x] Build an assembler and disassembler.
+- [x] Run a hand-written vector-add kernel and inspect the trace.
 
 ## Phase 1 — Useful software model
 
