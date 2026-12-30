@@ -106,3 +106,10 @@ The simulator should expose per-warp state, stalls, active masks, and memory tra
   current active mask and `sync` resumes deferred fall-through paths one at a time before
   restoring the pre-divergence mask, giving an explicit structured reconvergence stack
   without a full reconvergence engine.
+- **Phase 1 (v0.1):** Host kernel runtime (`warpforge.runtime.KernelRuntime`) loads a
+  program at address 0, allocates named word buffers upward from `buffer_base`
+  (default `0x100`), copies host words to/from device memory, and launches a
+  single-warp kernel on a fresh emulator per launch while preserving global memory
+  across launches. Kernel source binds buffer names as assembly symbols via
+  `assemble(..., symbols=...)` instead of hard-coding addresses. Multi-warp launches
+  and a kernel argument block remain follow-ups.

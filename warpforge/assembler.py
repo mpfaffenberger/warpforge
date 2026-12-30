@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 
 from .isa import (
     CONDITION_CODES,
@@ -48,10 +49,16 @@ def _strip_comment(line: str) -> str:
     return line[:cut]
 
 
-def _parse_int(token: str, line_no: int) -> int:
+def _parse_int(
+    token: str, line_no: int, symbols: Mapping[str, int] | None = None
+) -> int:
+    if symbols and token in symbols:
+        return symbols[token]
     try:
         return int(token, 0)
     except ValueError as exc:
+        if symbols is not None and _LABEL_RE.match(token):
+            raise AssemblyError(f"unknown symbol {token!r}", line_no) from exc
         raise AssemblyError(f"invalid integer {token!r}", line_no) from exc
 
 
@@ -94,8 +101,10 @@ def _require_operands(
         )
 
 
-def _parse_signed_imm(token: str, line_no: int) -> int:
-    value = _parse_int(token, line_no)
+def _parse_signed_imm(
+    token: str, line_no: int, symbols: Mapping[str, int] | None = None
+) -> int:
+    value = _parse_int(token, line_no, symbols)
     if not -2048 <= value <= 2047:
         raise AssemblyError(f"immediate out of 12-bit signed range: {value}", line_no)
     return value
@@ -106,6 +115,7 @@ def _assemble_line(
     line_no: int,
     words: list[int],
     patches: list[tuple[int, str, int, int]],
+    symbols: Mapping[str, int] | None = None,
 ) -> None:
     if tokens[0].startswith("@"):
         predicate = _parse_predicate(tokens[0][1:], line_no)
@@ -117,7 +127,7 @@ def _assemble_line(
                 f"cannot predicate {tokens[1]!r} with {tokens[0]}", line_no
             )
         words.append(encode(Opcode.GUARD, rd=predicate))
-        _assemble_line(tokens[1:], line_no, words, patches)
+        _assemble_line(tokens[1:], line_no, words, patches, symbols)
         return
 
     mnemonic = tokens[0].lower()
@@ -125,7 +135,7 @@ def _assemble_line(
 
     if mnemonic == ".org":
         _require_operands(mnemonic, operands, 1, line_no)
-        address = _parse_int(operands[0], line_no)
+        address = _parse_int(operands[0], line_no, symbols)
         if address < 0 or address % 4 != 0:
             raise AssemblyError(
                 ".org address must be a non-negative multiple of 4, "
@@ -146,7 +156,7 @@ def _assemble_line(
         if not operands:
             raise AssemblyError(".word expects at least one value", line_no)
         for token in operands:
-            value = _parse_int(token, line_no)
+            value = _parse_int(token, line_no, symbols)
             if not 0 <= value <= MAX_U32:
                 raise AssemblyError(
                     f".word value out of 32-bit range: {value}", line_no
@@ -220,7 +230,7 @@ def _assemble_line(
             encode(
                 Opcode.MOVI,
                 rd=_parse_register(operands[0], line_no),
-                imm=_parse_signed_imm(operands[1], line_no),
+                imm=_parse_signed_imm(operands[1], line_no, symbols),
             )
         )
         return
@@ -232,14 +242,14 @@ def _assemble_line(
                 Opcode.ADDI,
                 rd=_parse_register(operands[0], line_no),
                 ra=_parse_register(operands[1], line_no),
-                imm=_parse_signed_imm(operands[2], line_no),
+                imm=_parse_signed_imm(operands[2], line_no, symbols),
             )
         )
         return
 
     if mnemonic == "shli":
         _require_operands(mnemonic, operands, 3, line_no)
-        shift = _parse_int(operands[2], line_no)
+        shift = _parse_int(operands[2], line_no, symbols)
         if not 0 <= shift <= 31:
             raise AssemblyError(f"shift amount must be 0..31, got {shift}", line_no)
         words.append(
@@ -284,8 +294,26 @@ def _assemble_line(
     raise AssemblyError(f"unknown mnemonic {tokens[0]!r}", line_no)
 
 
-def assemble(source: str) -> list[int]:
-    """Assemble Warpforge source text into 32-bit words."""
+def assemble(
+    source: str, symbols: Mapping[str, int] | None = None
+) -> list[int]:
+    """Assemble Warpforge source text into 32-bit words.
+
+    ``symbols`` optionally maps constant names to integer values. Symbol names
+    can be used anywhere an integer operand or directive value is accepted, but
+    not as branch targets (those use labels or word offsets).
+    """
+    resolved_symbols: dict[str, int] = {}
+    if symbols is not None:
+        for name, value in symbols.items():
+            if not isinstance(name, str) or not _LABEL_RE.match(name):
+                raise AssemblyError(f"invalid symbol name {name!r}")
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise AssemblyError(
+                    f"symbol {name!r} must have an integer value"
+                )
+            resolved_symbols[name] = value
+    active_symbols = resolved_symbols if symbols is not None else None
     words: list[int] = []
     labels: dict[str, int] = {}
     patches: list[tuple[int, str, int, int]] = []
@@ -304,7 +332,13 @@ def assemble(source: str) -> list[int]:
             tokens = tokens[1:]
             if not tokens:
                 continue
-        _assemble_line(tokens, line_no, words, patches)
+        _assemble_line(tokens, line_no, words, patches, active_symbols)
+
+    conflicts = sorted(set(labels) & set(resolved_symbols))
+    if conflicts:
+        raise AssemblyError(
+            f"symbol {conflicts[0]!r} conflicts with a label of the same name"
+        )
 
     for index, operand, branch_address, line_no in patches:
         if operand in labels:
