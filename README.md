@@ -25,12 +25,28 @@ Warpforge is a long-lived project to design, simulate, compile for, and eventual
 
 ## Status
 
-Design phase. The first milestone is a reference emulator, assembler, and trace viewer that can run a simple vector-add kernel.
+Phase 0 vertical slice is in place: a tiny 16-lane ISA, a standard-library Python reference assembler/disassembler and emulator with execution traces, and a hand-written vector-add example. Next up are the Phase 1 items on the roadmap (shared memory, barriers, predication, runtime).
+
+## Quickstart
+
+Requires Python 3.11+ (standard library only). Run from the repository root:
+
+```bash
+python3 -m unittest discover -s tests -v
+python3 -m warpforge assemble examples/vector_add.wfasm -o vector_add.wfbin
+python3 -m warpforge disassemble vector_add.wfbin | head
+python3 -m warpforge run examples/vector_add.wfasm --trace --dump 0x300:16
+```
+
+The last command runs the vector-add kernel and dumps `C[0..15]` at `0x300`.
 
 ## Repository guide
 
 - [Architecture](docs/architecture.md) — working draft of the machine and software stack.
+- [ISA v0](docs/isa.md) — instruction encoding, assembly syntax, object format, and emulator behavior.
 - [Roadmap](docs/roadmap.md) — phases, milestones, and first tasks.
+- [`warpforge/`](warpforge/) — reference assembler, disassembler, emulator, and CLI.
+- [`examples/`](examples/) — hand-written kernels.
 
 ## Principles
 

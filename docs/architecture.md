@@ -80,13 +80,16 @@ The simulator should expose per-warp state, stalls, active masks, and memory tra
 
 ## Open questions
 
-1. Warp width: 16 lanes first for readability, or 32 lanes to match familiar GPU models?
-2. Instruction encoding: fixed 32-bit vs variable-length compact encoding?
+1. Warp width: 16 lanes for v0 (decided; see decision log).
+2. Instruction encoding: fixed 32-bit for v0 (decided; see decision log).
 3. Memory: byte-addressed unified memory vs split global/shared address spaces?
 4. Kernel language: custom minimal language vs a restricted C-like frontend?
-5. Simulator: Rust for speed and tooling, or Python for readability, or both?
+5. Simulator: Python standard-library reference implementation first (decided; see decision log).
 6. Debug format: line info from the start, or add it after the first kernels run?
 
 ## Decision log
 
-No decisions frozen yet. Add entries here as the project commits to choices.
+- **Phase 0 (v0):** Warp width is 16 lanes, with 16 vector registers (`v0`–`v15`) of 32-bit values per lane and no scalar register file yet. Chosen for readable traces and small tests; revisit before RTL.
+- **Phase 0 (v0):** Fixed 32-bit instruction encoding with an 8-bit opcode and 4-bit register fields. Full spec in `docs/isa.md`.
+- **Phase 0 (v0):** Reference assembler, disassembler, and emulator are implemented in Python (standard library only) for readability and fast iteration.
+- **Phase 0 (v0):** Unified byte-addressed data memory with little-endian 4-byte aligned words. The program image is flat from address 0, so instructions and data share the address space.
