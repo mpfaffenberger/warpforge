@@ -57,6 +57,18 @@ The last command runs the vector-add kernel and dumps `C[0..15]` at `0x300`.
 5. Avoid hardware specifics until the software model is useful.
 6. Prefer readable, composable pieces over clever monoliths.
 
+## Trace viewer
+
+The standard-library trace viewer reads emulator trace output and renders an aligned terminal table, a short summary, or a self-contained interactive HTML page:
+
+```bash
+python3 -m warpforge run examples/vector_add.wfasm --trace | python3 -m warpforge.traceview -
+python3 -m warpforge.traceview trace.txt --summary
+python3 -m warpforge.traceview trace.txt --html trace.html
+```
+
+See [docs/trace_viewer.md](docs/trace_viewer.md).
+
 ## License
 
 TBD.

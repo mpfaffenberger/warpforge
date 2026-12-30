@@ -16,7 +16,7 @@ The roadmap is deliberately incremental: each phase should produce something run
 - [ ] Add shared memory and barriers.
 - [ ] Add predication and a first divergence model.
 - [ ] Add a kernel runtime: buffers, launch, copy, results.
-- [ ] Add a trace viewer/visualizer.
+- [x] Add a trace viewer/visualizer.
 - [ ] Add a small kernel library: vector add, reduction, prefix sum, matrix multiply.
 - [ ] Add randomized instruction tests against a spec oracle.
 
