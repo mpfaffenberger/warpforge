@@ -1,7 +1,7 @@
 # Warpforge kernel library
 
-Status: **started — contains the single-warp sum reduction and inclusive prefix sum
-kernels.**
+Status: **started — contains the single-warp sum reduction, inclusive prefix sum,
+and 4x4 matrix multiply kernels.**
 
 `warpforge.kernels` is the home for small, reusable, hand-written kernels and
 matching host helpers built on the single-warp v0 runtime
@@ -111,6 +111,59 @@ and `0xff00` in the trace.
   2^32. Invalid words (non-integers, booleans, or values outside
   0..0xFFFFFFFF) raise `KernelRuntimeError`.
 
+## 4x4 matrix multiply
+
+`warp_matmul4(a, b)` multiplies two 4x4 matrices of unsigned 32-bit words
+row-major and returns the 4x4 product modulo 2^32:
+`c[i][j] = sum(a[i][k] * b[k][j] for k in range(4)) mod 2^32`.
+
+```python
+from warpforge.kernels import warp_matmul4
+
+a = [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16]]
+identity = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
+print(warp_matmul4(a, identity) == a)  # True
+```
+
+### Kernel
+
+The kernel source is exported as `warpforge.kernels.MATMUL4_SOURCE` and
+mirrored in [`examples/runtime_matmul.wfasm`](../examples/runtime_matmul.wfasm).
+It expects three buffers:
+
+| Symbol | Words | Role |
+| --- | --- | --- |
+| `A` | 16 | left matrix, row-major |
+| `B` | 16 | right matrix, row-major |
+| `OUT` | 16 | product matrix, row-major |
+
+Each of the 16 lanes computes one output element `C[row][col]` with
+`row = lane // 4` and `col = lane % 4`:
+
+1. The lane derives its column byte offset `col * 4` by subtracting 16 bytes
+   from `lane * 4` up to three times under `p0`–`p2`, and its row byte offset
+   `row * 16` from three guarded `>= 4`, `>= 8`, and `>= 12` comparisons.
+2. It initializes `acc = 0`, `k = 0`, and pointers to `A[row][0]` and
+   `B[0][col]`.
+3. The `loop:` body loads `A[row][k]` and `B[k][col]`, multiplies them with
+   `mul`, accumulates the product, advances the pointers by 4 bytes (next
+   column of `A`) and 16 bytes (next row of `B`), increments `k`, and repeats
+   with `@p0 bra loop` while `k < 4`. The predicate is uniform across lanes,
+   so the backward branch is taken by all lanes or none and never diverges
+   (no `ssy`/`sync`).
+4. After the fourth product, every lane stores its `acc` to `OUT[lane]`.
+
+A launch of the example takes 74 instructions (44 words in the program image)
+and no barriers; the loop executes `mul` four times before `halt`.
+
+### Host helper behavior
+
+- `a` and `b` must each be four sequences of four unsigned 32-bit words in
+  row-major order.
+- Returns a list of four rows of four words with every entry reduced modulo
+  2^32. Invalid shapes or words (non-integers, booleans, or values outside
+  0..0xFFFFFFFF) raise `KernelRuntimeError`.
+
 ## Adding a kernel
 
 - Put the source in `warpforge/kernels.py` with symbolic buffers, mirror it in
@@ -121,7 +174,10 @@ and `0xff00` in the trace.
 
 - Single warp per launch: scanning more than 16 words costs one launch per
   chunk; a multi-warp scan needs a block/grid runtime.
+- Matrix multiply is fixed at 4x4 because a single 16-lane warp maps one lane
+  to each output element; larger tiles and blocking need multi-warp launch
+  geometry and scalar registers.
 - No shared-memory API in the runtime yet, so the host cannot inspect the
   kernel scratchpad; results come back through `OUT`.
-- Remaining Phase 1 library kernel: matrix multiply. Vector add already lives
-  in [`examples/runtime_vector_add.wfasm`](../examples/runtime_vector_add.wfasm).
+- Vector add already lives in
+  [`examples/runtime_vector_add.wfasm`](../examples/runtime_vector_add.wfasm).

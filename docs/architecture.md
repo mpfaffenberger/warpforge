@@ -128,3 +128,13 @@ The simulator should expose per-warp state, stalls, active masks, and memory tra
   stages, then every lane stores its scan result to `OUT[lane]`. The host helper
   chunks arbitrary-length input into 16-word launches and carries the running
   sum across chunks modulo 2^32.
+
+- **Phase 1 (v0.1):** The ISA adds an integer multiply instruction
+  (`mul vd, va, vb`, opcode `0x10`, same `rd`/`ra`/`rb` shape as `add`, result
+  modulo 2^32, guardable). The kernel library adds a single-warp 4x4 matrix
+  multiply (`warpforge.kernels.warp_matmul4`, source in
+  `examples/runtime_matmul.wfasm`): row-major `A`/`B`/`OUT` buffers of 16 words,
+  one lane per output element `C[row][col]`, and a `k = 0..3` loop driven by a
+  uniform guarded backward branch (`@p0 bra`) that never diverges. The host
+  helper validates 4x4 shapes and returns a 4x4 list modulo 2^32; larger tiles
+  remain a follow-up once multi-warp launches and scalar registers exist.

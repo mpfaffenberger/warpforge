@@ -23,6 +23,7 @@ _GUARDABLE_MNEMONICS = {
     "addi",
     "shli",
     "add",
+    "mul",
     "ldg",
     "stg",
     "lds",
@@ -262,11 +263,12 @@ def _assemble_line(
         )
         return
 
-    if mnemonic == "add":
+    if mnemonic in ("add", "mul"):
         _require_operands(mnemonic, operands, 3, line_no)
+        opcode = Opcode.ADD if mnemonic == "add" else Opcode.MUL
         words.append(
             encode(
-                Opcode.ADD,
+                opcode,
                 rd=_parse_register(operands[0], line_no),
                 ra=_parse_register(operands[1], line_no),
                 rb=_parse_register(operands[2], line_no),

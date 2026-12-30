@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from .isa import MAX_U32, WARP_WIDTH
-from .runtime import KernelRuntime
+from .runtime import KernelRuntime, KernelRuntimeError
 
 # Mirrored in examples/runtime_reduction.wfasm (keep the two in sync).
 REDUCE_SUM_SOURCE = """\
@@ -117,6 +117,57 @@ PREFIX_SUM_SOURCE = """\
 """
 
 
+# Mirrored in examples/runtime_matmul.wfasm (keep the two in sync).
+MATMUL4_SOURCE = """\
+# Single-warp 4x4 matrix multiply: OUT = A * B mod 2^32, row-major.
+# A (16 words), B (16 words), and OUT (16 words) are buffer symbols supplied
+# by warpforge.runtime. Lane = row * 4 + col computes C[row][col]: it derives
+# the row byte offset and column byte offset, then loops over k = 0..3
+# accumulating A[row][k] * B[k][col] with a uniform guarded backward branch.
+
+        lid   v0              # v0[lane] = lane
+        shli  v1, v0, 2       # v1 = lane * 4 (bytes)
+        movi  v4, 16
+        setp  p0, v1, v4, ge
+        @p0   addi v1, v1, -16
+        setp  p1, v1, v4, ge
+        @p1   addi v1, v1, -16
+        setp  p2, v1, v4, ge
+        @p2   addi v1, v1, -16  # v1 = col * 4 (bytes)
+
+        movi  v2, 0           # row byte offset = row * 16
+        movi  v3, 4
+        setp  p0, v0, v3, ge
+        @p0   addi v2, v2, 16
+        movi  v3, 8
+        setp  p1, v0, v3, ge
+        @p1   addi v2, v2, 16
+        movi  v3, 12
+        setp  p2, v0, v3, ge
+        @p2   addi v2, v2, 16
+
+        movi  v10, 0          # accumulator
+        movi  v11, 0          # k = 0
+        movi  v12, 4          # loop bound
+        addi  v5, v2, A       # &A[row][0]
+        addi  v6, v1, B       # &B[0][col]
+loop:
+        ldg   v7, v5          # A[row][k]
+        ldg   v8, v6          # B[k][col]
+        mul   v9, v7, v8
+        add   v10, v10, v9    # acc += A[row][k] * B[k][col]
+        addi  v5, v5, 4       # next A column
+        addi  v6, v6, 16      # next B row
+        addi  v11, v11, 1     # k += 1
+        setp  p0, v11, v12, lt
+        @p0   bra loop        # uniform branch: all lanes take or none
+        shli  v13, v0, 2      # lane * 4 bytes
+        addi  v13, v13, OUT   # &OUT[lane]
+        stg   v10, v13
+        halt
+"""
+
+
 def warp_reduce_sum(values: Sequence[int]) -> int:
     """Return the sum of ``values`` modulo 2^32 across the 16-lane warp.
 
@@ -167,3 +218,39 @@ def warp_prefix_sum(values: Sequence[int]) -> list[int]:
             results.append((scan[index] + carry) & MAX_U32)
         carry = (carry + scan[count - 1]) & MAX_U32
     return results
+
+
+def _flatten_4x4(matrix: Sequence[Sequence[int]], name: str) -> list[int]:
+    try:
+        rows = [list(row) for row in matrix]
+    except TypeError as exc:
+        raise KernelRuntimeError(
+            f"matrix {name} must be a 4x4 sequence of 32-bit words"
+        ) from exc
+    if len(rows) != 4 or any(len(row) != 4 for row in rows):
+        raise KernelRuntimeError(
+            f"matrix {name} must be 4x4 (4 rows of 4 words)"
+        )
+    return [value for row in rows for value in row]
+
+
+def warp_matmul4(
+    a: Sequence[Sequence[int]], b: Sequence[Sequence[int]]
+) -> list[list[int]]:
+    """Multiply two 4x4 matrices of unsigned 32-bit words on the 16-lane warp.
+
+    ``a`` and ``b`` must each be four sequences of four unsigned 32-bit words
+    in row-major order. Returns ``c`` as a list of four rows of four words with
+    ``c[i][j] = sum(a[i][k] * b[k][j] for k in range(4)) mod 2^32``. Invalid
+    shapes or words raise :class:`~warpforge.runtime.KernelRuntimeError`.
+    """
+    flat_a = _flatten_4x4(a, "A")
+    flat_b = _flatten_4x4(b, "B")
+    runtime = KernelRuntime()
+    runtime.alloc_buffer("A", flat_a)
+    runtime.alloc_buffer("B", flat_b)
+    out = runtime.alloc_buffer("OUT", WARP_WIDTH)
+    runtime.load_program(MATMUL4_SOURCE)
+    runtime.launch()
+    words = runtime.read_buffer(out)
+    return [words[row * 4 : (row + 1) * 4] for row in range(4)]

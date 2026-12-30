@@ -55,8 +55,8 @@ Instructions are stored as little-endian 32-bit words. Unused fields must be zer
 unsigned shift amount in 0..31. For `setp` and `guard`, the `rd` field selects a predicate
 register (`p0`–`p3`, values 0..3); `setp` uses `imm` for the condition code, and `guard`
 requires `ra`, `rb`, and `imm` to be zero. For `bra`, `imm` is a signed 12-bit word offset
-relative to the next instruction, and `rd`, `ra`, `rb` must be zero. For `ssy` and `sync`,
-all four fields must be zero.
+relative to the next instruction, and `rd`, `ra`, `rb` must be zero. `mul` uses `rd`, `ra`,
+and `rb` like `add`, with `imm` zero. For `ssy` and `sync`, all four fields must be zero.
 
 ## Instructions
 
@@ -81,6 +81,7 @@ active lanes (all 16 by default).
 | `0x0D` | `ssy` | `ssy` | push a divergence frame with the current active mask |
 | `0x0E` | `sync` | `sync` | resume the next deferred path, or restore the frame mask and pop |
 | `0x0F` | `bra` | `bra offset` | PC-relative branch; taken lanes are the active (or guarded) mask |
+| `0x10` | `mul` | `mul vd, va, vb` | `vd[lane] = (va[lane] * vb[lane]) mod 2^32` |
 | `0xFF` | `halt` | `halt` | stop the warp; PC stays on the `halt` instruction |
 
 Notes:
@@ -191,7 +192,7 @@ lane-dependent expressions.
   names as symbols automatically.
 - `guard pN` is the explicit form; `@pN <instruction>` is assembler sugar that emits
   `guard pN` followed by the instruction. `@pN` is allowed on `lid`, `movi`, `addi`,
-  `shli`, `add`, `ldg`, `stg`, `lds`, `sts`, `setp`, and `bra` (not on `guard`, `ssy`,
+  `shli`, `add`, `mul`, `ldg`, `stg`, `lds`, `sts`, `setp`, and `bra` (not on `guard`, `ssy`,
   `sync`, `bar`, or `halt`).
 - Examples: `examples/vector_add.wfasm`, `examples/shared_add.wfasm`,
   `examples/predicated_add.wfasm`, `examples/divergent_select.wfasm`, and

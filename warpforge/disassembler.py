@@ -37,6 +37,8 @@ def format_instruction(inst: Instruction) -> str:
         return f"shli v{inst.rd}, v{inst.ra}, {inst.imm}"
     if op is Opcode.ADD:
         return f"add v{inst.rd}, v{inst.ra}, v{inst.rb}"
+    if op is Opcode.MUL:
+        return f"mul v{inst.rd}, v{inst.ra}, v{inst.rb}"
     if op is Opcode.LDG:
         return f"ldg v{inst.rd}, v{inst.ra}"
     if op is Opcode.STG:
@@ -73,7 +75,7 @@ def _canonical_word(inst: Instruction) -> int:
         return encode(op, rd=inst.rd, ra=inst.ra, imm=inst.imm)
     if op is Opcode.SHLI:
         return encode(op, rd=inst.rd, ra=inst.ra, imm=inst.imm)
-    if op is Opcode.ADD:
+    if op in (Opcode.ADD, Opcode.MUL):
         return encode(op, rd=inst.rd, ra=inst.ra, rb=inst.rb)
     if op in (Opcode.LDG, Opcode.STG, Opcode.LDS, Opcode.STS):
         return encode(op, rd=inst.rd, ra=inst.ra)
