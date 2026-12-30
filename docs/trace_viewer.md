@@ -7,8 +7,9 @@ aligned terminal table, a compact summary, or a self-contained interactive HTML 
 ## Input format
 
 The viewer parses the trace lines described in [ISA v0](isa.md): a hex program counter,
-the disassembled instruction, and optional effects (`vN=[...]` for a register write or
-`mem[0xADDR]=VALUE` for a store). Blank lines and the emulator's trailing `memory ...`
+the disassembled instruction, and optional effects (`vN=[...]` for a register write,
+`mem[0xADDR]=VALUE` for a global store, or `smem[0xADDR]=VALUE` for a shared store).
+Blank lines and the emulator's trailing `memory ...`
 and `halted after N steps` footer lines are ignored. Any other malformed line is
 reported with its line number.
 
@@ -17,8 +18,11 @@ Example lines:
 ```text
 0000  lid v0                   v0=[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
 0018  add v5, v2, v4           v5=[101, 202, 303, 404, 505, 606, 707, 808, 909, 1010, 1111, 1212, 1313, 1414, 1515, 1616]
-0020  stg v5, v6               mem[0x0300]=101 mem[0x0304]=202 ...
-0024  halt
+001c  sts v5, v0               smem[0x0000]=101 smem[0x0004]=202 ...
+0020  bar
+0024  lds v6, v0               v6=[101, 202, 303, 404, 505, 606, 707, 808, 909, 1010, 1111, 1212, 1313, 1414, 1515, 1616]
+002c  stg v6, v7               mem[0x0300]=101 mem[0x0304]=202 ...
+0030  halt
 ```
 
 ## Usage
@@ -37,16 +41,19 @@ python3 -m warpforge.traceview tests/fixtures/vector_add.trace --html trace.html
 
 # Pipe directly from the emulator
 python3 -m warpforge run examples/vector_add.wfasm --trace | python3 -m warpforge.traceview -
+python3 -m warpforge run examples/shared_add.wfasm --trace | python3 -m warpforge.traceview -
 ```
 
 The terminal table prints one row per executed instruction with its step number, PC,
 instruction, and destination register or memory effects, preceded by a summary of the
-step count, registers written, and memory-write range.
+step count, registers written, and memory-write range. When a trace contains shared
+stores, the summary also reports the shared-memory write count and range.
 
 The HTML page embeds the whole trace (no external assets or network access) and lets you
 step through it with the buttons, slider, arrow keys, or trace rows. The register file
 grid highlights the destination register and the lanes whose value changed on the
-selected step, and the memory-write list shows the stores performed by that step.
+selected step, and the memory-write list shows the global and shared stores performed
+by that step (`mem[...]` and `smem[...]`).
 
 ## Scope and follow-ups
 

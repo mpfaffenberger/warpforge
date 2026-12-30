@@ -82,7 +82,9 @@ The simulator should expose per-warp state, stalls, active masks, and memory tra
 
 1. Warp width: 16 lanes for v0 (decided; see decision log).
 2. Instruction encoding: fixed 32-bit for v0 (decided; see decision log).
-3. Memory: byte-addressed unified memory vs split global/shared address spaces?
+3. Memory: global memory is unified with instructions; should shared memory remain a
+   separate scratchpad or become a window of unified memory? (Phase 1 uses a separate
+   scratchpad; see decision log.)
 4. Kernel language: custom minimal language vs a restricted C-like frontend?
 5. Simulator: Python standard-library reference implementation first (decided; see decision log).
 6. Debug format: line info from the start, or add it after the first kernels run?
@@ -93,3 +95,6 @@ The simulator should expose per-warp state, stalls, active masks, and memory tra
 - **Phase 0 (v0):** Fixed 32-bit instruction encoding with an 8-bit opcode and 4-bit register fields. Full spec in `docs/isa.md`.
 - **Phase 0 (v0):** Reference assembler, disassembler, and emulator are implemented in Python (standard library only) for readability and fast iteration.
 - **Phase 0 (v0):** Unified byte-addressed data memory with little-endian 4-byte aligned words. The program image is flat from address 0, so instructions and data share the address space.
+- **Phase 1 (v0.1):** Shared memory is a separate per-CTA byte-addressed scratchpad
+  (default 4 KiB) accessed with `lds`/`sts`; global memory stays unified with instructions.
+  `bar` is a warp barrier that completes immediately in the single-warp reference emulator.

@@ -13,7 +13,7 @@ The roadmap is deliberately incremental: each phase should produce something run
 
 ## Phase 1 — Useful software model
 
-- [ ] Add shared memory and barriers.
+- [x] Add shared memory and barriers.
 - [ ] Add predication and a first divergence model.
 - [ ] Add a kernel runtime: buffers, launch, copy, results.
 - [x] Add a trace viewer/visualizer.
