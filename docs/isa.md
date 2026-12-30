@@ -1,6 +1,6 @@
 # Warpforge ISA v0
 
-Status: **initial draft, implemented by the Phase 0 reference assembler and emulator.**
+Status: **initial draft, implemented by the Phase 0/1 reference assembler and emulator.**
 The ISA is deliberately tiny and will grow in Phase 1.
 
 ## Machine state
@@ -9,6 +9,10 @@ The ISA is deliberately tiny and will grow in Phase 1.
 - Vector register file: **16 registers `v0`–`v15`**, each holding one 32-bit unsigned value
   per warp lane (16 registers × 16 lanes × 32 bits).
 - Active mask: all 16 lanes are active in v0; predication and divergence come in Phase 1.
+- Shared memory: a per-CTA byte-addressed scratchpad (default **4 KiB**) accessed only with
+  `lds`/`sts`. It is a separate address space from the unified global/program memory.
+- Barrier state: `bar` synchronizes all lanes of the warp; the single-warp reference
+  emulator completes it immediately.
 - Program counter: byte address of the next instruction (4-byte aligned).
 - Scalar registers: deferred until uniform/control values need them.
 - No flags register; branches will use predicates in Phase 1.
@@ -19,9 +23,12 @@ The ISA is deliberately tiny and will grow in Phase 1.
 - Integer arithmetic wraps modulo 2^32.
 - Memory is a unified, byte-addressed 32-bit address space.
 - Word loads and stores are 4-byte aligned and little-endian.
-- The reference emulator defaults to 64 KiB of memory (`0x10000` bytes), with a flat
+- The reference emulator defaults to 64 KiB of global memory (`0x10000` bytes), with a flat
   program image loaded at address 0.
-- Misaligned or out-of-range memory accesses trap (emulator error).
+- Shared memory is a separate byte-addressed scratchpad, also 4-byte aligned and
+  little-endian. The reference emulator defaults to 4 KiB (`0x1000` bytes), configurable
+  at construction or with `--shared-size`.
+- Misaligned or out-of-range global or shared accesses trap (emulator error).
 
 ## Instruction encoding
 
@@ -53,12 +60,18 @@ Every operation applies independently to all 16 lanes.
 | `0x05` | `add` | `add vd, va, vb` | `vd[lane] = (va[lane] + vb[lane]) mod 2^32` |
 | `0x06` | `ldg` | `ldg vd, va` | `vd[lane] = mem32[va[lane]]` |
 | `0x07` | `stg` | `stg vd, va` | `mem32[va[lane]] = vd[lane]` |
+| `0x08` | `lds` | `lds vd, va` | `vd[lane] = shared32[va[lane]]` |
+| `0x09` | `sts` | `sts vd, va` | `shared32[va[lane]] = vd[lane]` |
+| `0x0A` | `bar` | `bar` | synchronize all lanes; completes immediately for one warp |
 | `0xFF` | `halt` | `halt` | stop the warp; PC stays on the `halt` instruction |
 
 Notes:
 
 - `ldg`/`stg` address each lane independently. All 16 lane addresses are validated before a
   store writes anything.
+- `lds`/`sts` do the same for the shared scratchpad, using byte offsets from shared address 0.
+- `bar` is a warp barrier: every lane must arrive before any lane continues. The reference
+  emulator executes a single warp, so it advances immediately and counts the barrier.
 - `halt` must be reached explicitly. Falling through into zero padding fetches opcode `0x00`,
   which is invalid and traps.
 - Other opcodes are reserved and trap in v0.
@@ -76,7 +89,7 @@ Notes:
     and forward-only; the gap is padded with zero words.
   - `.word VALUE[, VALUE...]` — emit raw 32-bit words (`0`..`0xFFFFFFFF`).
 - Labels and branches are not part of v0 yet.
-- Example: `examples/vector_add.wfasm`.
+- Examples: `examples/vector_add.wfasm` and `examples/shared_add.wfasm`.
 
 ## Binary object format (`WFO1`)
 
@@ -103,13 +116,15 @@ instruction:
 
 Each line contains the instruction's byte address (`pc`), its canonical disassembly, and
 either the destination register's new 16-lane value or the per-lane memory writes for
-`stg`. Trace formatting is provisional and will be consumed by the Phase 1 trace viewer.
+`stg`. `sts` writes use `smem[0xADDR]=VALUE`; `lds` reports the destination register, and
+`bar` has no extra effects. Trace formatting is provisional and consumed by the trace viewer.
 
 ## Scope and follow-ups
 
 - Warp width 16 and 16 vector registers for v0.
 - Fixed 32-bit encoding.
-- No scalar registers, branches, predicates, shared memory, or barriers yet; those belong
-to Phase 1.
+- Shared memory (`lds`/`sts`) and a warp barrier (`bar`) are implemented. CTA-wide barriers
+  across multiple warps arrive with multi-warp execution; branches, predicates, and scalar
+  registers also belong to Phase 1.
 - Instructions and data share one address space, so data images can be embedded with
   `.org`/`.word`.

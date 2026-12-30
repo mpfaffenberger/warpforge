@@ -50,7 +50,9 @@ def _parse_dump(spec: str) -> tuple[int, int]:
 
 def _cmd_run(args: argparse.Namespace) -> int:
     words = _load_program(Path(args.input))
-    emulator = Emulator(memory_size=args.memory_size)
+    emulator = Emulator(
+        memory_size=args.memory_size, shared_size=args.shared_size
+    )
     emulator.load_words(words)
     records = emulator.run(max_steps=args.max_steps, trace=args.trace)
     if args.trace:
@@ -61,6 +63,11 @@ def _cmd_run(args: argparse.Namespace) -> int:
         values = emulator.read_words(address, count)
         values_text = ", ".join(str(value) for value in values)
         print(f"memory 0x{address:04x}: [{values_text}]")
+    for spec in args.dump_shared or []:
+        address, count = _parse_dump(spec)
+        values = emulator.read_shared_words(address, count)
+        values_text = ", ".join(str(value) for value in values)
+        print(f"shared 0x{address:04x}: [{values_text}]")
     print(f"halted after {emulator.steps} steps")
     return 0
 
@@ -115,10 +122,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="instruction budget before trapping (default: 10000)",
     )
     run_parser.add_argument(
+        "--dump-shared",
+        action="append",
+        metavar="ADDR:COUNT",
+        help="dump COUNT shared words starting at byte offset ADDR after halt (repeatable)",
+    )
+    run_parser.add_argument(
         "--memory-size",
         type=int,
         default=0x10000,
         help="data memory size in bytes (default: 65536)",
+    )
+    run_parser.add_argument(
+        "--shared-size",
+        type=int,
+        default=0x1000,
+        help="shared memory size in bytes (default: 4096)",
     )
     run_parser.set_defaults(func=_cmd_run)
 

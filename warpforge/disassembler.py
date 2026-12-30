@@ -12,6 +12,8 @@ def format_instruction(inst: Instruction) -> str:
     op = inst.opcode
     if op is Opcode.HALT:
         return "halt"
+    if op is Opcode.BAR:
+        return "bar"
     if op is Opcode.LID:
         return f"lid v{inst.rd}"
     if op is Opcode.MOVI:
@@ -26,6 +28,10 @@ def format_instruction(inst: Instruction) -> str:
         return f"ldg v{inst.rd}, v{inst.ra}"
     if op is Opcode.STG:
         return f"stg v{inst.rd}, v{inst.ra}"
+    if op is Opcode.LDS:
+        return f"lds v{inst.rd}, v{inst.ra}"
+    if op is Opcode.STS:
+        return f"sts v{inst.rd}, v{inst.ra}"
     raise AssertionError(f"unhandled opcode {op}")
 
 
@@ -33,6 +39,8 @@ def _canonical_word(inst: Instruction) -> int:
     """Re-encode only the fields defined for this opcode."""
     op = inst.opcode
     if op is Opcode.HALT:
+        return encode(op)
+    if op is Opcode.BAR:
         return encode(op)
     if op is Opcode.LID:
         return encode(op, rd=inst.rd)
@@ -44,7 +52,7 @@ def _canonical_word(inst: Instruction) -> int:
         return encode(op, rd=inst.rd, ra=inst.ra, imm=inst.imm)
     if op is Opcode.ADD:
         return encode(op, rd=inst.rd, ra=inst.ra, rb=inst.rb)
-    if op in (Opcode.LDG, Opcode.STG):
+    if op in (Opcode.LDG, Opcode.STG, Opcode.LDS, Opcode.STS):
         return encode(op, rd=inst.rd, ra=inst.ra)
     raise AssertionError(f"unhandled opcode {op}")
 

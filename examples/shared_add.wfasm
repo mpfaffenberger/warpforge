@@ -1,0 +1,28 @@
+# Shared-memory vector add: C[i] = A[i] + B[i] for 16 lanes.
+# Each lane computes its sum, stages it in shared memory, synchronizes with
+# bar, then reads the shared value back and stores it to global memory.
+# A lives at 0x100, B at 0x200, C at 0x300 (global byte addresses).
+# Shared memory is a separate address space starting at offset 0.
+
+        lid   v0             # v0[lane] = lane
+        shli  v0, v0, 2       # byte offset = lane * 4
+        addi  v1, v0, 0x100   # address of A[lane]
+        ldg   v2, v1          # v2 = A[lane]
+        addi  v3, v0, 0x200   # address of B[lane]
+        ldg   v4, v3          # v4 = B[lane]
+        add   v5, v2, v4      # v5 = A[lane] + B[lane]
+        sts   v5, v0          # shared[lane * 4] = v5[lane]
+        bar                   # all lanes finish shared writes before reads
+        lds   v6, v0          # v6 = shared[lane * 4]
+        addi  v7, v0, 0x300   # address of C[lane]
+        stg   v6, v7          # C[lane] = v6[lane]
+        halt
+
+        .org 0x100
+        .word 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16
+
+        .org 0x200
+        .word 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1100, 1200, 1300, 1400, 1500, 1600
+
+        .org 0x300
+        .word 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0

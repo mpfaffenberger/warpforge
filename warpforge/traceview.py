@@ -18,6 +18,9 @@ NUM_VECTOR_REGISTERS = 16
 _TRACE_LINE_RE = re.compile(r"^(?P<pc>[0-9a-fA-F]{4,})\s+(?P<body>.+)$")
 _REGISTER_RE = re.compile(r"v(?P<register>\d+)=\[(?P<values>[^\]]*)\]")
 _MEMORY_RE = re.compile(r"mem\[0x(?P<address>[0-9a-fA-F]+)\]=(?P<value>\d+)")
+_SHARED_MEMORY_RE = re.compile(
+    r"smem\[0x(?P<address>[0-9a-fA-F]+)\]=(?P<value>\d+)"
+)
 _FOOTER_RE = re.compile(
     r"^(?:halted after \d+ steps|memory 0x[0-9a-fA-F]+: \[[^\]]*\])$"
 )
@@ -36,6 +39,7 @@ class TraceStep:
     register: int | None = None
     values: tuple[int, ...] | None = None
     memory_writes: tuple[tuple[int, int], ...] = ()
+    shared_writes: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -49,6 +53,9 @@ class TraceSummary:
     min_address: int | None
     max_address: int | None
     lane_count: int
+    shared_writes: int = 0
+    shared_min_address: int | None = None
+    shared_max_address: int | None = None
 
 
 def _parse_int(text: str, what: str, lineno: int) -> int:
@@ -86,7 +93,7 @@ def parse_trace(text: str) -> list[TraceStep]:
         body = match.group("body").strip()
 
         extra_starts = []
-        for pattern in (_REGISTER_RE, _MEMORY_RE):
+        for pattern in (_REGISTER_RE, _MEMORY_RE, _SHARED_MEMORY_RE):
             found = pattern.search(body)
             if found is not None:
                 extra_starts.append(found.start())
@@ -103,6 +110,7 @@ def parse_trace(text: str) -> list[TraceStep]:
         register: int | None = None
         values: tuple[int, ...] | None = None
         memory_writes: list[tuple[int, int]] = []
+        shared_writes: list[tuple[int, int]] = []
         position = 0
         while position < len(extras):
             if extras[position].isspace():
@@ -110,6 +118,7 @@ def parse_trace(text: str) -> list[TraceStep]:
                 continue
             reg_match = _REGISTER_RE.match(extras, position)
             mem_match = _MEMORY_RE.match(extras, position)
+            shared_match = _SHARED_MEMORY_RE.match(extras, position)
             if reg_match is not None:
                 if register is not None:
                     raise TraceParseError(
@@ -127,6 +136,13 @@ def parse_trace(text: str) -> list[TraceStep]:
                 value = _parse_int(mem_match.group("value"), "memory value", lineno)
                 memory_writes.append((address, value))
                 position = mem_match.end()
+            elif shared_match is not None:
+                address = int(shared_match.group("address"), 16)
+                value = _parse_int(
+                    shared_match.group("value"), "shared memory value", lineno
+                )
+                shared_writes.append((address, value))
+                position = shared_match.end()
             else:
                 token = extras[position:].split(maxsplit=1)[0]
                 raise TraceParseError(
@@ -140,6 +156,7 @@ def parse_trace(text: str) -> list[TraceStep]:
                 register=register,
                 values=values,
                 memory_writes=tuple(memory_writes),
+                shared_writes=tuple(shared_writes),
             )
         )
     return steps
@@ -150,6 +167,8 @@ def summarize(steps: Sequence[TraceStep]) -> TraceSummary:
     registers = sorted({step.register for step in steps if step.register is not None})
     writes = [write for step in steps for write in step.memory_writes]
     addresses = [address for address, _ in writes]
+    shared_writes = [write for step in steps for write in step.shared_writes]
+    shared_addresses = [address for address, _ in shared_writes]
     lane_count = max(
         (len(step.values) for step in steps if step.values is not None),
         default=0,
@@ -162,6 +181,9 @@ def summarize(steps: Sequence[TraceStep]) -> TraceSummary:
         min_address=min(addresses) if addresses else None,
         max_address=max(addresses) if addresses else None,
         lane_count=lane_count,
+        shared_writes=len(shared_writes),
+        shared_min_address=min(shared_addresses) if shared_addresses else None,
+        shared_max_address=max(shared_addresses) if shared_addresses else None,
     )
 
 
@@ -184,6 +206,12 @@ def render_summary(steps: Sequence[TraceStep]) -> str:
         )
     else:
         lines.append("memory writes: none")
+    if summary.shared_writes and summary.shared_min_address is not None:
+        assert summary.shared_max_address is not None
+        lines.append(
+            f"shared memory writes: {summary.shared_writes} words in "
+            f"0x{summary.shared_min_address:04x}..0x{summary.shared_max_address:04x}"
+        )
     return "\n".join(lines)
 
 
@@ -195,6 +223,10 @@ def _format_effects(step: TraceStep) -> str:
     if step.memory_writes:
         parts.extend(
             f"mem[0x{address:04x}]={value}" for address, value in step.memory_writes
+        )
+    if step.shared_writes:
+        parts.extend(
+            f"smem[0x{address:04x}]={value}" for address, value in step.shared_writes
         )
     return " ".join(parts)
 
@@ -234,6 +266,7 @@ def _steps_payload(steps: Sequence[TraceStep]) -> str:
                 "register": step.register,
                 "values": list(step.values) if step.values is not None else None,
                 "memoryWrites": [list(write) for write in step.memory_writes],
+                "sharedWrites": [list(write) for write in step.shared_writes],
             }
             for step in steps
         ],
@@ -402,6 +435,7 @@ $rows
   function stateAt(index) {
     var regs = emptyRegs();
     var memory = {};
+    var shared = {};
     for (var i = 0; i <= index; i++) {
       var step = steps[i];
       if (step.register !== null && step.values !== null) {
@@ -410,8 +444,11 @@ $rows
       for (var j = 0; j < step.memoryWrites.length; j++) {
         memory[step.memoryWrites[j][0]] = step.memoryWrites[j][1];
       }
+      for (var j = 0; j < step.sharedWrites.length; j++) {
+        shared[step.sharedWrites[j][0]] = step.sharedWrites[j][1];
+      }
     }
-    return { regs: regs, memory: memory };
+    return { regs: regs, memory: memory, shared: shared };
   }
 
   function hexAddress(address) {
@@ -426,12 +463,15 @@ $rows
     for (var i = 0; i < step.memoryWrites.length; i++) {
       parts.push("mem[" + hexAddress(step.memoryWrites[i][0]) + "]=" + step.memoryWrites[i][1]);
     }
+    for (var i = 0; i < step.sharedWrites.length; i++) {
+      parts.push("smem[" + hexAddress(step.sharedWrites[i][0]) + "]=" + step.sharedWrites[i][1]);
+    }
     return parts.join(" ");
   }
 
   function render() {
     var step = steps[current];
-    var before = current > 0 ? stateAt(current - 1) : { regs: emptyRegs(), memory: {} };
+    var before = current > 0 ? stateAt(current - 1) : { regs: emptyRegs(), memory: {}, shared: {} };
     var after = stateAt(current);
 
     stepLabel.textContent = "step " + (current + 1) + " / " + steps.length;
@@ -466,7 +506,7 @@ $rows
     }
 
     memoryList.textContent = "";
-    if (step.memoryWrites.length === 0) {
+    if (step.memoryWrites.length === 0 && step.sharedWrites.length === 0) {
       var none = document.createElement("li");
       none.textContent = "none";
       memoryList.appendChild(none);
@@ -475,6 +515,12 @@ $rows
         var item = document.createElement("li");
         var write = step.memoryWrites[i];
         item.textContent = "mem[" + hexAddress(write[0]) + "] = " + write[1];
+        memoryList.appendChild(item);
+      }
+      for (var i = 0; i < step.sharedWrites.length; i++) {
+        var item = document.createElement("li");
+        var write = step.sharedWrites[i];
+        item.textContent = "smem[" + hexAddress(write[0]) + "] = " + write[1];
         memoryList.appendChild(item);
       }
     }

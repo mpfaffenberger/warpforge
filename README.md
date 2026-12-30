@@ -25,7 +25,10 @@ Warpforge is a long-lived project to design, simulate, compile for, and eventual
 
 ## Status
 
-Phase 0 vertical slice is in place: a tiny 16-lane ISA, a standard-library Python reference assembler/disassembler and emulator with execution traces, and a hand-written vector-add example. Next up are the Phase 1 items on the roadmap (shared memory, barriers, predication, runtime).
+Phase 0 vertical slice is in place: a tiny 16-lane ISA, a standard-library Python
+reference assembler/disassembler and emulator with execution traces, and a hand-written
+vector-add example. Phase 1 has started with a shared-memory scratchpad (`lds`/`sts`) and
+a warp barrier (`bar`). Next up are predication/divergence and the kernel runtime.
 
 ## Quickstart
 
@@ -36,9 +39,11 @@ python3 -m unittest discover -s tests -v
 python3 -m warpforge assemble examples/vector_add.wfasm -o vector_add.wfbin
 python3 -m warpforge disassemble vector_add.wfbin | head
 python3 -m warpforge run examples/vector_add.wfasm --trace --dump 0x300:16
+python3 -m warpforge run examples/shared_add.wfasm --trace --dump 0x300:16 --dump-shared 0x0:16
 ```
 
-The last command runs the vector-add kernel and dumps `C[0..15]` at `0x300`.
+The `run` commands execute the vector-add kernels and dump `C[0..15]` at `0x300`; the
+shared-memory example also dumps the staged lane values from shared memory.
 
 ## Repository guide
 

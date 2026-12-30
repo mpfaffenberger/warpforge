@@ -104,6 +104,11 @@ def _assemble_line(tokens: list[str], line_no: int, words: list[int]) -> None:
         words.append(encode(Opcode.HALT))
         return
 
+    if mnemonic == "bar":
+        _require_operands(mnemonic, operands, 0, line_no)
+        words.append(encode(Opcode.BAR))
+        return
+
     if mnemonic == "lid":
         _require_operands(mnemonic, operands, 1, line_no)
         words.append(encode(Opcode.LID, rd=_parse_register(operands[0], line_no)))
@@ -159,9 +164,14 @@ def _assemble_line(tokens: list[str], line_no: int, words: list[int]) -> None:
         )
         return
 
-    if mnemonic in ("ldg", "stg"):
+    if mnemonic in ("ldg", "stg", "lds", "sts"):
         _require_operands(mnemonic, operands, 2, line_no)
-        opcode = Opcode.LDG if mnemonic == "ldg" else Opcode.STG
+        opcode = {
+            "ldg": Opcode.LDG,
+            "stg": Opcode.STG,
+            "lds": Opcode.LDS,
+            "sts": Opcode.STS,
+        }[mnemonic]
         words.append(
             encode(
                 opcode,
