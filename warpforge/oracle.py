@@ -1,8 +1,9 @@
 """Independent spec oracle for straight-line Warpforge v0 instructions.
 
 This module intentionally models the ISA directly from ``docs/isa.md`` rather
-than calling the emulator. It currently covers the vector ALU/move instructions
-and predication (``setp`` plus one-instruction ``@pN`` guards).
+than calling the emulator. It covers the vector ALU/move instructions,
+predication (``setp`` plus one-instruction ``@pN`` guards), and global/shared
+memory loads and stores. Control flow and divergence remain out of scope.
 """
 
 from __future__ import annotations
@@ -17,7 +18,34 @@ from .isa import (
     NUM_PREDS,
     NUM_VREGS,
     WARP_WIDTH,
+    WORD_BYTES,
 )
+
+DEFAULT_MEMORY_SIZE = 0x10000
+DEFAULT_SHARED_SIZE = 0x1000
+
+
+def _initial_words(
+    initial: Sequence[int] | None,
+    *,
+    size: int,
+    name: str,
+) -> list[int]:
+    word_count = size // WORD_BYTES
+    if initial is None:
+        return [0] * word_count
+    if len(initial) != word_count:
+        raise ValueError(
+            f"{name} must contain {word_count} words for a {size}-byte space, "
+            f"got {len(initial)}"
+        )
+    words = list(initial)
+    for index, value in enumerate(words):
+        if not 0 <= value <= MAX_U32:
+            raise ValueError(
+                f"{name} word {index} out of 32-bit range: {value!r}"
+            )
+    return words
 
 
 @dataclass(frozen=True)
@@ -35,10 +63,16 @@ class SpecInstruction:
 
 @dataclass(frozen=True)
 class OracleState:
-    """Final architectural state predicted by the spec oracle."""
+    """Final architectural state predicted by the spec oracle.
+
+    ``memory`` and ``shared`` are tuples of 32-bit words covering the full
+    configured global and shared address spaces respectively.
+    """
 
     regs: tuple[tuple[int, ...], ...]
     preds: tuple[int, ...]
+    memory: tuple[int, ...] = ()
+    shared: tuple[int, ...] = ()
 
 
 def _check_reg(value: int, *, limit: int, kind: str) -> None:
@@ -54,6 +88,18 @@ def _check_imm(inst: SpecInstruction) -> None:
 def _check_shift(inst: SpecInstruction) -> None:
     if not 0 <= inst.imm <= 31:
         raise ValueError(f"shift amount out of range: {inst.imm}")
+
+
+def _check_address(address: int, *, size: int, kind: str) -> None:
+    if address % WORD_BYTES != 0:
+        raise ValueError(
+            f"misaligned {kind} access address 0x{address:x}"
+        )
+    if address + WORD_BYTES > size:
+        raise ValueError(
+            f"{kind} access out of range: address 0x{address:x} "
+            f"(size 0x{size:x})"
+        )
 
 
 def _compare(condition: int, left: int, right: int) -> bool:
@@ -98,12 +144,36 @@ def _validate(inst: SpecInstruction) -> None:
         _check_reg(inst.rb, limit=NUM_VREGS, kind="source register")
         if not 0 <= inst.condition < len(CONDITION_NAMES):
             raise ValueError(f"invalid condition code: {inst.condition}")
+    elif inst.mnemonic in ("ldg", "stg", "lds", "sts"):
+        _check_reg(inst.rd, limit=NUM_VREGS, kind="value register")
+        _check_reg(inst.ra, limit=NUM_VREGS, kind="address register")
     else:
         raise ValueError(f"unsupported oracle instruction: {inst.mnemonic!r}")
 
 
-def execute_spec(instructions: Sequence[SpecInstruction]) -> OracleState:
-    """Execute straight-line instructions from reset and return final state."""
+def execute_spec(
+    instructions: Sequence[SpecInstruction],
+    *,
+    memory_size: int = DEFAULT_MEMORY_SIZE,
+    shared_size: int = DEFAULT_SHARED_SIZE,
+    initial_memory: Sequence[int] | None = None,
+    initial_shared: Sequence[int] | None = None,
+) -> OracleState:
+    """Execute straight-line instructions from reset and return final state.
+
+    ``initial_memory`` and ``initial_shared`` optionally supply the starting
+    global and shared words (full address spaces, little-endian word arrays).
+    """
+    if memory_size <= 0 or memory_size % WORD_BYTES != 0:
+        raise ValueError("memory_size must be a positive multiple of 4")
+    if shared_size <= 0 or shared_size % WORD_BYTES != 0:
+        raise ValueError("shared_size must be a positive multiple of 4")
+    memory = _initial_words(
+        initial_memory, size=memory_size, name="initial_memory"
+    )
+    shared = _initial_words(
+        initial_shared, size=shared_size, name="initial_shared"
+    )
     regs = [[0] * WARP_WIDTH for _ in range(NUM_VREGS)]
     preds = [0] * NUM_PREDS
 
@@ -114,6 +184,9 @@ def execute_spec(instructions: Sequence[SpecInstruction]) -> OracleState:
             if inst.guard is None
             else preds[inst.guard] & FULL_LANE_MASK
         )
+        active_lanes = [
+            lane for lane in range(WARP_WIDTH) if (active >> lane) & 1
+        ]
 
         if inst.mnemonic == "lid":
             old = regs[inst.rd]
@@ -176,8 +249,40 @@ def execute_spec(instructions: Sequence[SpecInstruction]) -> OracleState:
                     computed_mask |= 1 << lane
             old_mask = preds[inst.rd]
             preds[inst.rd] = (old_mask & ~active) | (computed_mask & active)
+        elif inst.mnemonic == "ldg":
+            merged = list(regs[inst.rd])
+            for lane in active_lanes:
+                address = regs[inst.ra][lane]
+                _check_address(address, size=memory_size, kind="global")
+                merged[lane] = memory[address // WORD_BYTES]
+            regs[inst.rd] = merged
+        elif inst.mnemonic == "stg":
+            addresses: list[tuple[int, int]] = []
+            for lane in active_lanes:
+                address = regs[inst.ra][lane]
+                _check_address(address, size=memory_size, kind="global")
+                addresses.append((lane, address))
+            for lane, address in addresses:
+                memory[address // WORD_BYTES] = regs[inst.rd][lane]
+        elif inst.mnemonic == "lds":
+            merged = list(regs[inst.rd])
+            for lane in active_lanes:
+                address = regs[inst.ra][lane]
+                _check_address(address, size=shared_size, kind="shared")
+                merged[lane] = shared[address // WORD_BYTES]
+            regs[inst.rd] = merged
+        elif inst.mnemonic == "sts":
+            addresses = []
+            for lane in active_lanes:
+                address = regs[inst.ra][lane]
+                _check_address(address, size=shared_size, kind="shared")
+                addresses.append((lane, address))
+            for lane, address in addresses:
+                shared[address // WORD_BYTES] = regs[inst.rd][lane]
 
     return OracleState(
         regs=tuple(tuple(row) for row in regs),
         preds=tuple(preds),
+        memory=tuple(memory),
+        shared=tuple(shared),
     )

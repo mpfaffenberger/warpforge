@@ -25,6 +25,8 @@ The roadmap is deliberately incremental: each phase should produce something run
   - [x] Matrix multiply kernel.
 - [ ] Add randomized instruction tests against a spec oracle.
   - [x] Seeded random ALU and predication tests (`warpforge.oracle`, `python3 -m warpforge fuzz`).
+  - [x] Seeded random global and shared memory tests (`ldg`/`stg`/`lds`/`sts`), including guards and initial data.
+  - [ ] Seeded random control-flow and divergence tests (`ssy`/`bra`/`sync`).
 
 ## Phase 2 — Better simulation
 
