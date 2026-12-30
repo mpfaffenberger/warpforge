@@ -113,3 +113,10 @@ The simulator should expose per-warp state, stalls, active masks, and memory tra
   across launches. Kernel source binds buffer names as assembly symbols via
   `assemble(..., symbols=...)` instead of hard-coding addresses. Multi-warp launches
   and a kernel argument block remain follow-ups.
+- **Phase 1 (v0.1):** The kernel library starts with a single-warp sum reduction
+  (`warpforge.kernels.warp_reduce_sum`, source in `examples/runtime_reduction.wfasm`).
+  The kernel keeps one word per lane in shared memory and reduces in four guarded
+  stages (offsets 8, 4, 2, 1 words) using `p0`–`p3`, with `bar` between stages; lane 0
+  stores the sum to `OUT[0]`. The host helper chunks arbitrary-length input into
+  16-word launches and returns the sum modulo 2^32; prefix sum and matrix multiply
+  remain follow-ups.

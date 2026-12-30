@@ -31,8 +31,9 @@ vector-add example. Phase 1 has started with a shared-memory scratchpad (`lds`/`
 warp barrier (`bar`), predicate registers (`setp`), per-instruction predication (`@pN`),
 assembler labels, predicated branches with a structured reconvergence stack
 (`ssy`/`bra`/`sync`), and a host-side kernel runtime (`KernelRuntime`) for buffers,
-copies, launches, and results. Next up is a small kernel library and randomized
-instruction tests.
+copies, launches, and results. The kernel library has started with a warp sum reduction
+(`warpforge.kernels.warp_reduce_sum`); next up are prefix sum and matrix multiply
+kernels and randomized instruction tests.
 
 ## Quickstart
 
@@ -58,6 +59,7 @@ guarded branch to an `if/else` over lanes and reconverges with `sync`.
 - [Architecture](docs/architecture.md) — working draft of the machine and software stack.
 - [ISA v0](docs/isa.md) — instruction encoding, assembly syntax, object format, and emulator behavior.
 - [Kernel runtime](docs/runtime.md) — buffers, launches, host/device copies, and results.
+- [Kernel library](docs/kernels.md) — reusable kernels and host helpers, starting with warp sum reduction.
 - [Roadmap](docs/roadmap.md) — phases, milestones, and first tasks.
 - [`warpforge/`](warpforge/) — reference assembler, disassembler, emulator, and CLI.
 - [`examples/`](examples/) — hand-written kernels.
@@ -93,6 +95,19 @@ print(runtime.read_buffer(c))
 ```
 
 See [docs/runtime.md](docs/runtime.md).
+
+## Kernel library
+
+`warpforge.kernels` holds small reusable kernels and host helpers, starting with a
+single-warp sum reduction that reduces input in 16-word chunks:
+
+```python
+from warpforge.kernels import warp_reduce_sum
+
+print(warp_reduce_sum(list(range(1, 17))))  # 136
+```
+
+See [docs/kernels.md](docs/kernels.md).
 
 ## Trace viewer
 
