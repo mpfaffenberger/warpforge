@@ -1,0 +1,14 @@
+# Runtime-managed vector add: C[i] = A[i] + B[i] for 16 lanes.
+# A, B, and C are buffer symbols supplied by warpforge.runtime when this
+# source is assembled, so the kernel does not hard-code buffer addresses.
+
+        lid   v0             # v0[lane] = lane
+        shli  v0, v0, 2       # byte offset = lane * 4
+        addi  v1, v0, A       # address of A[lane]
+        ldg   v2, v1          # v2 = A[lane]
+        addi  v3, v0, B       # address of B[lane]
+        ldg   v4, v3          # v4 = B[lane]
+        add   v5, v2, v4      # v5 = A[lane] + B[lane]
+        addi  v6, v0, C       # address of C[lane]
+        stg   v5, v6          # C[lane] = v5
+        halt

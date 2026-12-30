@@ -125,6 +125,75 @@ class AssemblerTests(unittest.TestCase):
         )
 
 
+class SymbolAssemblerTests(unittest.TestCase):
+    def test_symbols_resolve_in_immediates_and_directives(self) -> None:
+        words = assemble(
+            """
+            movi v0, BASE
+            addi v1, v0, OFFSET
+            .org DATA
+            .word VALUE
+            """,
+            symbols={
+                "BASE": 0x100,
+                "OFFSET": 16,
+                "DATA": 0x10,
+                "VALUE": 0xDEADBEEF,
+            },
+        )
+        self.assertEqual(
+            words,
+            [
+                encode(Opcode.MOVI, rd=0, imm=0x100),
+                encode(Opcode.ADDI, rd=1, ra=0, imm=16),
+                0,
+                0,
+                0xDEADBEEF,
+            ],
+        )
+
+    def test_symbols_work_alongside_labels(self) -> None:
+        words = assemble(
+            """
+            movi v0, START
+            loop:
+            addi v0, v0, STEP
+            bra loop
+            halt
+            """,
+            symbols={"START": 10, "STEP": 1},
+        )
+        self.assertEqual(
+            words,
+            [
+                encode(Opcode.MOVI, rd=0, imm=10),
+                encode(Opcode.ADDI, rd=0, ra=0, imm=1),
+                encode(Opcode.BRA, imm=-2),
+                encode(Opcode.HALT),
+            ],
+        )
+
+    def test_unknown_symbol_reports_line_number(self) -> None:
+        with self.assertRaises(AssemblyError) as ctx:
+            assemble("halt\nmovi v0, MISSING\n", symbols={"KNOWN": 1})
+        self.assertIn("line 2:", str(ctx.exception))
+        self.assertIn("unknown symbol", str(ctx.exception))
+
+    def test_symbol_immediate_range_is_checked(self) -> None:
+        with self.assertRaisesRegex(AssemblyError, "out of 12-bit signed range"):
+            assemble("movi v0, FAR\n", symbols={"FAR": 0x800})
+        with self.assertRaisesRegex(AssemblyError, "out of 12-bit signed range"):
+            assemble("addi v0, v1, NEG\n", symbols={"NEG": -2049})
+
+    def test_invalid_symbols_are_rejected(self) -> None:
+        for symbols in ({"1BAD": 1}, {1: 1}, {"A": "1"}, {"A": True}):
+            with self.subTest(symbols=symbols):
+                with self.assertRaises(AssemblyError):
+                    assemble("halt\n", symbols=symbols)
+        with self.assertRaisesRegex(AssemblyError, "conflicts with a label"):
+            assemble("loop:\nhalt\nmovi v0, loop\n", symbols={"loop": 0x100})
+
+
 class ObjectFormatTests(unittest.TestCase):
     def test_encode_decode_round_trip(self) -> None:
         data = encode_object([1, 0xFFFFFFFF, 0])

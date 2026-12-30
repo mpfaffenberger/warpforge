@@ -29,8 +29,10 @@ Phase 0 vertical slice is in place: a tiny 16-lane ISA, a standard-library Pytho
 reference assembler/disassembler and emulator with execution traces, and a hand-written
 vector-add example. Phase 1 has started with a shared-memory scratchpad (`lds`/`sts`), a
 warp barrier (`bar`), predicate registers (`setp`), per-instruction predication (`@pN`),
-assembler labels, and predicated branches with a structured reconvergence stack
-(`ssy`/`bra`/`sync`). Next up is the kernel runtime.
+assembler labels, predicated branches with a structured reconvergence stack
+(`ssy`/`bra`/`sync`), and a host-side kernel runtime (`KernelRuntime`) for buffers,
+copies, launches, and results. Next up is a small kernel library and randomized
+instruction tests.
 
 ## Quickstart
 
@@ -55,6 +57,7 @@ guarded branch to an `if/else` over lanes and reconverges with `sync`.
 
 - [Architecture](docs/architecture.md) — working draft of the machine and software stack.
 - [ISA v0](docs/isa.md) — instruction encoding, assembly syntax, object format, and emulator behavior.
+- [Kernel runtime](docs/runtime.md) — buffers, launches, host/device copies, and results.
 - [Roadmap](docs/roadmap.md) — phases, milestones, and first tasks.
 - [`warpforge/`](warpforge/) — reference assembler, disassembler, emulator, and CLI.
 - [`examples/`](examples/) — hand-written kernels.
@@ -67,6 +70,29 @@ guarded branch to an `if/else` over lanes and reconverges with `sync`.
 4. Every layer ships with tests and a demo.
 5. Avoid hardware specifics until the software model is useful.
 6. Prefer readable, composable pieces over clever monoliths.
+
+## Kernel runtime
+
+`warpforge.runtime.KernelRuntime` manages named device buffers, host/device copies, and
+kernel launches. Kernel source can reference buffers by name instead of hard-coded
+addresses; [`examples/runtime_vector_add.wfasm`](examples/runtime_vector_add.wfasm) is a
+runtime-managed version of vector add:
+
+```python
+from pathlib import Path
+
+from warpforge import KernelRuntime
+
+runtime = KernelRuntime()
+runtime.alloc_buffer("A", list(range(1, 17)))
+runtime.alloc_buffer("B", [100 * i for i in range(1, 17)])
+c = runtime.alloc_buffer("C", 16)
+runtime.load_program(Path("examples/runtime_vector_add.wfasm").read_text())
+runtime.launch()
+print(runtime.read_buffer(c))
+```
+
+See [docs/runtime.md](docs/runtime.md).
 
 ## Trace viewer
 

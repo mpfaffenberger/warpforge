@@ -183,12 +183,19 @@ lane-dependent expressions.
 - `setp pd, va, vb, cond` takes condition names `eq`, `ne`, `lt`, `le`, `gt`, `ge`.
 - `bra` takes a label or a signed word offset literal (for example `bra loop`, `bra +2`,
   `bra -5`). The resolved offset must fit in signed 12 bits, i.e. -2048..2047 words.
+- Symbols: `assemble(source, symbols={...})` accepts optional constant names
+  matching `[A-Za-z_][A-Za-z0-9_]*` and resolves them wherever an integer operand or
+  directive value is accepted (`movi`, `addi`, `shli`, `.org`, `.word`). Symbols are
+  not branch targets (use labels or word offsets), must not collide with a label, and
+  their values are still range-checked per operand. The kernel runtime passes buffer
+  names as symbols automatically.
 - `guard pN` is the explicit form; `@pN <instruction>` is assembler sugar that emits
   `guard pN` followed by the instruction. `@pN` is allowed on `lid`, `movi`, `addi`,
   `shli`, `add`, `ldg`, `stg`, `lds`, `sts`, `setp`, and `bra` (not on `guard`, `ssy`,
   `sync`, `bar`, or `halt`).
 - Examples: `examples/vector_add.wfasm`, `examples/shared_add.wfasm`,
-  `examples/predicated_add.wfasm`, and `examples/divergent_select.wfasm`.
+  `examples/predicated_add.wfasm`, `examples/divergent_select.wfasm`, and
+  `examples/runtime_vector_add.wfasm` (symbolic buffers for the runtime).
 
 ## Binary object format (`WFO1`)
 
@@ -233,3 +240,5 @@ formatting is provisional and consumed by the trace viewer.
   follow-ups.
 - Instructions and data share one address space, so data images can be embedded with
   `.org`/`.word`.
+- The host kernel runtime ([docs/runtime.md](runtime.md)) binds buffer addresses as
+  assembly symbols; kernel arguments and scalar registers remain Phase 1 follow-ups.
