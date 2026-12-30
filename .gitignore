@@ -1,0 +1,22 @@
+# Build directories
+build/
+target/
+obj_dir/
+out/
+dist/
+
+# Compiled artifacts
+*.o
+*.a
+*.so
+*.dylib
+*.exe
+*.bin
+*.vcd
+*.fst
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

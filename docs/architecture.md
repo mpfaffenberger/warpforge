@@ -1,0 +1,92 @@
+# Warpforge architecture (working draft)
+
+This document describes the initial shape of Warpforge. It is intentionally provisional: the ISA and simulator should be built first, and the RTL should follow a stable software model.
+
+## Goals
+
+- A small SIMT GPU that can be completely understood by one motivated engineer.
+- Deterministic execution with clear traces and debug information.
+- A software-first workflow: write kernels, run them in an emulator, inspect traces, then verify against RTL.
+- A narrow, testable hardware interface so the core can target a small FPGA later.
+
+## Non-goals (for now)
+
+- Competing with modern GPUs on performance or features.
+- Full graphics APIs, ray tracing hardware, or machine-learning accelerators.
+- A production driver stack before the ISA and simulator are stable.
+- A large out-of-order CPU or complex memory hierarchy.
+
+## Machine sketch
+
+### Execution model
+
+- SIMT: warps of 16 or 32 lanes execute the same instruction.
+- Scalar control path plus per-lane execution units.
+- Predicated execution for divergence; no heavy reconvergence stack in v0.
+- Synchronization: warp barriers and CTA-level barriers (cooperative groups later).
+
+### Registers and state
+
+- Scalar registers for uniform/control values.
+- Vector register file with per-lane entries.
+- Program counter, warp state, active mask, scoreboard bits, predicate registers.
+- Special registers for lane ID, warp ID, global/thread IDs, cycle count.
+
+### Instruction set (initial categories)
+
+- Arithmetic/logic: integer and floating-point add/sub/mul, shifts, compares.
+- Move and conversion: immediate, register, type conversions.
+- Memory: global load/store, shared load/store, local/scratchpad.
+- Control: branches, predicated branches, warp barriers, halt.
+- Warp ops: shuffle, broadcast, lane mask queries (later).
+- Special functions: reciprocal, square root, min/max, clamp (later).
+- Atomics: shared atomics first, global atomics later.
+
+Exact opcodes, encoding, and semantics belong in `docs/isa.md` once the draft stabilizes.
+
+### Memory model
+
+- Unified 32-bit address space for v0.
+- Global memory behind a simple bus; cache and coalescing rules are explicit and configurable in the simulator.
+- Per-warp or per-CTA shared scratchpad with banked access.
+- Explicit memory ordering rules; start with relaxed loads/stores plus barriers.
+
+### Pipeline sketch
+
+1. Fetch instruction for each warp.
+2. Decode and read operands.
+3. Issue to scalar or vector functional units.
+4. Execute / memory access.
+5. Writeback and scoreboard update.
+
+The simulator should expose per-warp state, stalls, active masks, and memory transactions in a trace viewer.
+
+## Software stack
+
+- **Assembler/disassembler:** human-readable assembly ↔ binary instructions.
+- **Kernel language/compiler:** a small shader-like language, lowered to the ISA.
+- **Runtime:** launch kernels, allocate buffers, copy data, read results.
+- **Reference emulator:** bit-exact, deterministic, easy to debug.
+- **Cycle-ish simulator:** warp scheduler, caches, banks, occupancy, performance counters.
+- **Debugger/tracer:** step a warp, inspect registers/memory, visualize divergence and memory traffic.
+- **Test harness:** random instruction tests, golden-model comparisons, conformance suites.
+
+## Hardware path
+
+- Write the core in SystemVerilog only after the software model and ISA are stable.
+- Use Verilator for fast simulation and co-simulation against the golden model.
+- Start compute-only with a simple memory interface; add display/peripherals later.
+- Target a small FPGA where the full design fits comfortably and timing closure is realistic.
+
+## Open questions
+
+1. Warp width: 16 lanes first for readability, or 32 lanes to match familiar GPU models?
+2. Instruction encoding: fixed 32-bit vs variable-length compact encoding?
+3. Memory: byte-addressed unified memory vs split global/shared address spaces?
+4. Kernel language: custom minimal language vs a restricted C-like frontend?
+5. Simulator: Rust for speed and tooling, or Python for readability, or both?
+6. Debug format: line info from the start, or add it after the first kernels run?
+
+## Decision log
+
+No decisions frozen yet. Add entries here as the project commits to choices.
