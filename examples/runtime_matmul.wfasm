@@ -1,0 +1,46 @@
+# Single-warp 4x4 matrix multiply: OUT = A * B mod 2^32, row-major.
+# A (16 words), B (16 words), and OUT (16 words) are buffer symbols supplied
+# by warpforge.runtime. Lane = row * 4 + col computes C[row][col]: it derives
+# the row byte offset and column byte offset, then loops over k = 0..3
+# accumulating A[row][k] * B[k][col] with a uniform guarded backward branch.
+
+        lid   v0              # v0[lane] = lane
+        shli  v1, v0, 2       # v1 = lane * 4 (bytes)
+        movi  v4, 16
+        setp  p0, v1, v4, ge
+        @p0   addi v1, v1, -16
+        setp  p1, v1, v4, ge
+        @p1   addi v1, v1, -16
+        setp  p2, v1, v4, ge
+        @p2   addi v1, v1, -16  # v1 = col * 4 (bytes)
+
+        movi  v2, 0           # row byte offset = row * 16
+        movi  v3, 4
+        setp  p0, v0, v3, ge
+        @p0   addi v2, v2, 16
+        movi  v3, 8
+        setp  p1, v0, v3, ge
+        @p1   addi v2, v2, 16
+        movi  v3, 12
+        setp  p2, v0, v3, ge
+        @p2   addi v2, v2, 16
+
+        movi  v10, 0          # accumulator
+        movi  v11, 0          # k = 0
+        movi  v12, 4          # loop bound
+        addi  v5, v2, A       # &A[row][0]
+        addi  v6, v1, B       # &B[0][col]
+loop:
+        ldg   v7, v5          # A[row][k]
+        ldg   v8, v6          # B[k][col]
+        mul   v9, v7, v8
+        add   v10, v10, v9    # acc += A[row][k] * B[k][col]
+        addi  v5, v5, 4       # next A column
+        addi  v6, v6, 16      # next B row
+        addi  v11, v11, 1     # k += 1
+        setp  p0, v11, v12, lt
+        @p0   bra loop        # uniform branch: all lanes take or none
+        shli  v13, v0, 2      # lane * 4 bytes
+        addi  v13, v13, OUT   # &OUT[lane]
+        stg   v10, v13
+        halt

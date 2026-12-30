@@ -51,6 +51,22 @@ class ArithmeticTests(unittest.TestCase):
         self.assertEqual(emulator.pc, 5 * 4)
         self.assertIn("v0=[0, 1, 2", records[0].format_line())
 
+    def test_mul_is_lane_wise_and_wraps_modulo_2_32(self) -> None:
+        source = """
+        lid v0
+        shli v1, v0, 2
+        movi v2, 3
+        mul v3, v1, v2
+        movi v4, -1
+        mul v5, v4, v4
+        halt
+        """
+        emulator, records = run_source(source)
+        self.assertEqual(emulator.regs[3], [lane * 12 for lane in range(WARP_WIDTH)])
+        self.assertEqual(emulator.regs[5], [1] * WARP_WIDTH)
+        self.assertEqual(records[3].text, "mul v3, v1, v2")
+        self.assertEqual(records[3].values, tuple(lane * 12 for lane in range(WARP_WIDTH)))
+
     def test_wraparound(self) -> None:
         emulator, _ = run_source("movi v0, -1\naddi v1, v0, 1\nhalt\n")
         self.assertEqual(emulator.regs[1], [0] * WARP_WIDTH)

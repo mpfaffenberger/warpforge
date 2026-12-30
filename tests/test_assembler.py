@@ -35,6 +35,7 @@ class AssemblerTests(unittest.TestCase):
         addi v1, v0, -1
         movi v2, 0x7ff
         add v3, v1, v2
+        mul v5, v3, v2
         ldg v4, v3
         stg v4, v1
         halt
@@ -48,6 +49,7 @@ class AssemblerTests(unittest.TestCase):
                 encode(Opcode.ADDI, rd=1, ra=0, imm=-1),
                 encode(Opcode.MOVI, rd=2, imm=0x7FF),
                 encode(Opcode.ADD, rd=3, ra=1, rb=2),
+                encode(Opcode.MUL, rd=5, ra=3, rb=2),
                 encode(Opcode.LDG, rd=4, ra=3),
                 encode(Opcode.STG, rd=4, ra=1),
                 encode(Opcode.HALT),
@@ -98,12 +100,14 @@ class AssemblerTests(unittest.TestCase):
         addi v1, v0, 0x100
         ldg v2, v1
         add v3, v2, v0
-        stg v3, v1
+        mul v4, v3, v0
+        stg v4, v1
         halt
         """
         words = assemble(source)
         text = disassemble(words)
         self.assertIn("shli v0, v0, 2", text)
+        self.assertIn("mul v4, v3, v0", text)
         self.assertEqual(assemble(text), words)
 
     def test_disassembler_emits_dot_word_for_noncanonical_and_data_words(self) -> None:
@@ -111,10 +115,12 @@ class AssemblerTests(unittest.TestCase):
             0x00000000,
             0xFFFFFFFF,
             encode(Opcode.HALT) | 0x1,
+            encode(Opcode.MUL, rd=1, ra=2, rb=3) | 0x1,
         ]
         self.assertEqual(disassemble_word(words[0]), ".word 0x00000000")
         self.assertEqual(disassemble_word(words[1]), ".word 0xffffffff")
         self.assertEqual(disassemble_word(words[2]), ".word 0xff000001")
+        self.assertEqual(disassemble_word(words[3]), ".word 0x10123001")
         self.assertEqual(assemble(disassemble(words)), words)
 
     def test_disassemble_with_addresses(self) -> None:

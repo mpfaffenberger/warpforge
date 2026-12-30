@@ -328,6 +328,15 @@ class Emulator:
             )
             values = self._write_lanes(inst.rd, computed, active_mask)
             register = inst.rd
+        elif inst.opcode is Opcode.MUL:
+            computed = tuple(
+                (left * right) & MAX_U32
+                for left, right in zip(
+                    self.regs[inst.ra], self.regs[inst.rb], strict=True
+                )
+            )
+            values = self._write_lanes(inst.rd, computed, active_mask)
+            register = inst.rd
         elif inst.opcode is Opcode.LDG:
             merged = list(self.regs[inst.rd])
             for lane in active_lanes:

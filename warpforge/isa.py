@@ -45,6 +45,7 @@ class Opcode(IntEnum):
     SSY = 0x0D
     SYNC = 0x0E
     BRA = 0x0F
+    MUL = 0x10
     HALT = 0xFF
 
 

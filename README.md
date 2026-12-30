@@ -31,10 +31,11 @@ vector-add example. Phase 1 has started with a shared-memory scratchpad (`lds`/`
 warp barrier (`bar`), predicate registers (`setp`), per-instruction predication (`@pN`),
 assembler labels, predicated branches with a structured reconvergence stack
 (`ssy`/`bra`/`sync`), and a host-side kernel runtime (`KernelRuntime`) for buffers,
-copies, launches, and results. The kernel library has started with a warp sum reduction
-(`warpforge.kernels.warp_reduce_sum`) and an inclusive warp prefix sum
-(`warpforge.kernels.warp_prefix_sum`); next up are a matrix multiply kernel and
-randomized instruction tests.
+copies, launches, and results, and the ISA now includes an integer multiply (`mul`).
+The kernel library has a warp sum reduction (`warpforge.kernels.warp_reduce_sum`),
+an inclusive warp prefix sum (`warpforge.kernels.warp_prefix_sum`), and a 4x4
+matrix multiply (`warpforge.kernels.warp_matmul4`); next up are randomized
+instruction tests.
 
 ## Quickstart
 
@@ -60,7 +61,7 @@ guarded branch to an `if/else` over lanes and reconverges with `sync`.
 - [Architecture](docs/architecture.md) — working draft of the machine and software stack.
 - [ISA v0](docs/isa.md) — instruction encoding, assembly syntax, object format, and emulator behavior.
 - [Kernel runtime](docs/runtime.md) — buffers, launches, host/device copies, and results.
-- [Kernel library](docs/kernels.md) — reusable kernels and host helpers, starting with warp sum reduction and prefix sum.
+- [Kernel library](docs/kernels.md) — reusable kernels and host helpers: warp sum reduction, prefix sum, and 4x4 matrix multiply.
 - [Roadmap](docs/roadmap.md) — phases, milestones, and first tasks.
 - [`warpforge/`](warpforge/) — reference assembler, disassembler, emulator, and CLI.
 - [`examples/`](examples/) — hand-written kernels.
@@ -99,15 +100,18 @@ See [docs/runtime.md](docs/runtime.md).
 
 ## Kernel library
 
-`warpforge.kernels` holds small reusable kernels and host helpers, starting with a
-single-warp sum reduction and inclusive prefix sum that process input in 16-word
-chunks:
+`warpforge.kernels` holds small reusable kernels and host helpers: a single-warp
+sum reduction and inclusive prefix sum that process input in 16-word chunks, plus
+a 4x4 matrix multiply:
 
 ```python
-from warpforge.kernels import warp_prefix_sum, warp_reduce_sum
+from warpforge.kernels import warp_matmul4, warp_prefix_sum, warp_reduce_sum
 
 print(warp_reduce_sum(list(range(1, 17))))  # 136
 print(warp_prefix_sum([1, 2, 3, 4]))        # [1, 3, 6, 10]
+a = [[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16]]
+identity = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
+print(warp_matmul4(a, identity) == a)       # True
 ```
 
 See [docs/kernels.md](docs/kernels.md).

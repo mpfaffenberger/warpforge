@@ -19,10 +19,10 @@ The roadmap is deliberately incremental: each phase should produce something run
   - [x] Predicated branches and a reconvergence stack.
 - [x] Add a kernel runtime: buffers, launch, copy, results.
 - [x] Add a trace viewer/visualizer.
-- [ ] Add a small kernel library: vector add, reduction, prefix sum, matrix multiply.
+- [x] Add a small kernel library: vector add, reduction, prefix sum, matrix multiply.
   - [x] Warp sum reduction kernel and host helper (`warpforge.kernels.warp_reduce_sum`).
   - [x] Prefix sum kernel.
-  - [ ] Matrix multiply kernel.
+  - [x] Matrix multiply kernel.
 - [ ] Add randomized instruction tests against a spec oracle.
 
 ## Phase 2 — Better simulation
